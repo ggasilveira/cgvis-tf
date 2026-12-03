@@ -1,0 +1,3 @@
+
+model = "models/man_player.glb"
+mobility = "static"

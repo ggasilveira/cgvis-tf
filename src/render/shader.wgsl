@@ -7,9 +7,16 @@ struct VertexInput {
     @location(3) tangent: vec3<f32>,
     @location(4) bitangent: vec3<f32>,
 }
+// Skinned meshes only (vertex buffer slot 1).
+struct SkinInput {
+    @location(5) joints: vec4<u32>,
+    @location(6) weights: vec4<f32>,
+}
 struct InstanceData {
     model: mat4x4<f32>,
     normal: mat3x3<f32>,
+    // skinned meshes: where this instance's matrices start in `joints`
+    joint_offset: u32,
 }
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
@@ -30,22 +37,51 @@ struct MaterialUniform {
 
 @group(1) @binding(0)
 var<storage, read> instances: array<InstanceData>;
+// Joint matrices: from a vertex's rest position to its posed one, in model space.
+@group(1) @binding(1)
+var<storage, read> joints: array<mat4x4<f32>>;
 
-@vertex
-fn vs_main(v: VertexInput, @builtin(instance_index) i: u32) -> VertexOutput {
+// `skin` moves the vertex in model space before the instance transform.
+fn transform_vertex(v: VertexInput, inst: InstanceData, skin: mat4x4<f32>) -> VertexOutput {
     var out: VertexOutput;
-    let inst = instances[i];
-    let world_position = inst.model * vec4<f32>(v.position, 1.0);
+    let world_position = inst.model * skin * vec4<f32>(v.position, 1.0);
+    // Normals use the skin's rotation part. Exact as long as bones don't
+    // scale non-uniformly; the fragment shader normalizes away uniform scale.
+    let skin3 = mat3x3<f32>(skin[0].xyz, skin[1].xyz, skin[2].xyz);
 
     // Lighting happens in world space in the fragment shader, so every light
     // can be evaluated there (a tangent-space light only fits one light).
     out.clip_position = camera.view_proj * world_position;
     out.tex_coords = v.tex_coords;
     out.world_position = world_position.xyz;
-    out.world_normal = inst.normal * v.normal;
-    out.world_tangent = inst.normal * v.tangent;
-    out.world_bitangent = inst.normal * v.bitangent;
+    out.world_normal = inst.normal * (skin3 * v.normal);
+    out.world_tangent = inst.normal * (skin3 * v.tangent);
+    out.world_bitangent = inst.normal * (skin3 * v.bitangent);
     return out;
+}
+
+const IDENTITY: mat4x4<f32> = mat4x4<f32>(
+    vec4(1.0, 0.0, 0.0, 0.0),
+    vec4(0.0, 1.0, 0.0, 0.0),
+    vec4(0.0, 0.0, 1.0, 0.0),
+    vec4(0.0, 0.0, 0.0, 1.0),
+);
+
+@vertex
+fn vs_main(v: VertexInput, @builtin(instance_index) i: u32) -> VertexOutput {
+    return transform_vertex(v, instances[i], IDENTITY);
+}
+
+@vertex
+fn vs_skinned(v: VertexInput, s: SkinInput, @builtin(instance_index) i: u32) -> VertexOutput {
+    let inst = instances[i];
+    let o = inst.joint_offset;
+    // weights add up to 1, so the blend is still an affine transform
+    let skin = joints[o + s.joints.x] * s.weights.x
+        + joints[o + s.joints.y] * s.weights.y
+        + joints[o + s.joints.z] * s.weights.z
+        + joints[o + s.joints.w] * s.weights.w;
+    return transform_vertex(v, inst, skin);
 }
 
 @group(2) @binding(0)
