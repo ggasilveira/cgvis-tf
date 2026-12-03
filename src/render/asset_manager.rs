@@ -3,7 +3,7 @@ use super::bindgroup::MaterialBindGroupLayout;
 use super::buffer::Buffer;
 use super::context::RenderContext;
 use super::material::{AlphaMode, Material};
-use super::model::{Mesh, Model, Node, NodeKind};
+use super::model::{Mesh, Model, Node, NodeKind, Skin};
 use super::texture::{CreateTextureArgs, Texture};
 use super::uniform::MaterialUniform;
 use super::vertex::*;
@@ -169,11 +169,31 @@ impl AssetManager {
             }
         }
         build_normal_space(&mut vertices, &indices);
+
+        let skin = match (reader.read_joints(0), reader.read_weights(0)) {
+            (Some(joints), Some(weights)) => {
+                let skin: Vec<_> = joints
+                    .into_u16()
+                    .zip(weights.into_f32())
+                    .map(|(joints, weights)| SkinVertex {
+                        joints,
+                        weights: normalize_weights(weights),
+                    })
+                    .collect();
+                anyhow::ensure!(
+                    skin.len() == vertices.len(),
+                    "GLTF mesh with joints/weights for only some vertices"
+                );
+                Some(Buffer::new(&ctx.device, &skin[..]))
+            }
+            _ => None,
+        };
         Ok(Mesh {
             vertex_buffer: Buffer::new(&ctx.device, &vertices),
             index_buffer: Buffer::new(&ctx.device, &indices),
             material: mat,
             num_elements: indices.len() as u32,
+            skin_buffer: skin,
             positions: vertices.iter().map(|v| Vec3::from_array(v.position)).collect(),
             indices: indices.iter().map(|i| i.0).collect(),
         })
@@ -183,11 +203,13 @@ impl AssetManager {
         ctx: &RenderContext,
         node: gltf::Node,
         model_nodes: &mut Vec<Node>,
+        node_map: &mut HashMap<usize, usize>,
         parent: Option<usize>,
         materials: &HashMap<usize, MaterialId>,
         buffers: &[gltf::buffer::Data],
     ) -> anyhow::Result<usize> {
         let node_index = model_nodes.len();
+        node_map.insert(node.index(), node_index);
         let node_name = node
             .name()
             .map(|s| s.to_string())
@@ -221,6 +243,8 @@ impl AssetManager {
             local,
             model_space,
             kind,
+            // glTF skin indices are kept: every skin is loaded, in order
+            skin: node.skin().map(|s| s.index()),
         });
 
         for child in node.children() {
@@ -228,6 +252,7 @@ impl AssetManager {
                 ctx,
                 child,
                 model_nodes,
+                node_map,
                 Some(node_index),
                 materials,
                 buffers,
@@ -307,21 +332,57 @@ impl AssetManager {
         let mut model = Model {
             nodes: Vec::new(),
             roots: Vec::new(),
+            skins: Vec::new(),
         };
+        // Our node order differs from the file's: skins refer to file indices.
+        let mut node_map = HashMap::new();
         for node in scene.nodes() {
             model.roots.push(self.visit_glb_node(
                 ctx,
                 node,
                 &mut model.nodes,
+                &mut node_map,
                 None,
                 &materials,
                 &buffers,
             )?);
         }
+        for skin in document.skins() {
+            let joints = skin
+                .joints()
+                .map(|joint| {
+                    node_map.get(&joint.index()).copied().with_context(|| {
+                        format!("{filename}: skin joint {} isn't in the scene", joint.index())
+                    })
+                })
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            // Missing inverse bind matrices mean identity (glTF spec).
+            let inverse_bind = match skin
+                .reader(|buffer| Some(&buffers[buffer.index()]))
+                .read_inverse_bind_matrices()
+            {
+                Some(matrices) => matrices.map(|m| glam::Mat4::from_cols_array_2d(&m)).collect(),
+                None => vec![glam::Mat4::IDENTITY; joints.len()],
+            };
+            model.skins.push(Skin {
+                joints,
+                inverse_bind,
+            });
+        }
         let idx = self.models.len();
         self.models.push(model);
         Ok(ModelId(idx))
     }
+}
+
+/// Weights scaled to add up to 1 (exporters leave rounding errors). A vertex
+/// with no weight at all follows its first joint.
+fn normalize_weights(weights: [f32; 4]) -> [f32; 4] {
+    let sum: f32 = weights.iter().sum();
+    if sum <= f32::EPSILON {
+        return [1.0, 0.0, 0.0, 0.0];
+    }
+    weights.map(|w| w / sum)
 }
 
 /// Triangles whose lowest point is higher than this above the bottom of the
@@ -441,6 +502,25 @@ use image::{DynamicImage, ImageBuffer};
 fn create_img_from_gltf(im: &gltf::image::Data) -> DynamicImage {
     use gltf::image::Format as GltfFmt;
     match im.format {
+        // grayscale PNGs (with and without alpha)
+        GltfFmt::R8 => image::DynamicImage::ImageLuma8(
+            ImageBuffer::from_raw(im.width, im.height, im.pixels.clone()).unwrap(),
+        ),
+        GltfFmt::R8G8 => image::DynamicImage::ImageLumaA8(
+            ImageBuffer::from_raw(im.width, im.height, im.pixels.clone()).unwrap(),
+        ),
+        GltfFmt::R16 => {
+            let pixels: Vec<u16> = bytemuck::cast_slice(&im.pixels).to_vec();
+            image::DynamicImage::ImageLuma16(
+                ImageBuffer::from_raw(im.width, im.height, pixels).unwrap(),
+            )
+        }
+        GltfFmt::R16G16 => {
+            let pixels: Vec<u16> = bytemuck::cast_slice(&im.pixels).to_vec();
+            image::DynamicImage::ImageLumaA16(
+                ImageBuffer::from_raw(im.width, im.height, pixels).unwrap(),
+            )
+        }
         GltfFmt::R8G8B8 => image::DynamicImage::ImageRgb8(
             ImageBuffer::from_raw(im.width, im.height, im.pixels.clone()).unwrap(),
         ),

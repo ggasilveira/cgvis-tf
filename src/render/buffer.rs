@@ -4,7 +4,7 @@ use wgpu::util::DeviceExt;
 
 use crate::render::{
     uniform::{CameraUniform, LightsUniform, MaterialUniform},
-    vertex::{ModelIndex, ModelVertex},
+    vertex::{ModelIndex, ModelVertex, SkinVertex},
 };
 
 pub trait Bufferable {
@@ -64,6 +64,18 @@ impl Bufferable for LightsUniform {
 impl Bufferable for [ModelVertex] {
     fn label(&self) -> Option<&str> {
         Some("Model vertex buffer")
+    }
+    fn contents(&self) -> &[u8] {
+        bytemuck::cast_slice(self)
+    }
+    fn usage(&self) -> wgpu::BufferUsages {
+        wgpu::BufferUsages::VERTEX
+    }
+}
+
+impl Bufferable for [SkinVertex] {
+    fn label(&self) -> Option<&str> {
+        Some("Skin vertex buffer")
     }
     fn contents(&self) -> &[u8] {
         bytemuck::cast_slice(self)

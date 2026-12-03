@@ -44,9 +44,9 @@ use crate::render::context::RenderContext;
 use crate::render::grass::GrassGround;
 use crate::render::light::Light;
 use crate::render::model::NodeKind;
-use crate::render::scene::{Instance, InstanceKey, Mobility, Scene};
+use crate::render::scene::{Instance, InstanceKey, Mobility, Pose, Scene};
 use anyhow::Context as _;
-use glam::{Quat, Vec2, Vec3};
+use glam::{Mat4, Quat, Vec2, Vec3};
 use slotmap::{SlotMap, new_key_type};
 use std::any::Any;
 use std::collections::{HashMap, HashSet};
@@ -207,6 +207,15 @@ impl World {
         }
     }
 
+    /// Recomputes the bones of instances posed this frame.
+    pub(super) fn sync_poses(&mut self, assets: &AssetManager) {
+        for instance in self.scene.instances.values_mut() {
+            if let Some(pose) = &mut instance.pose {
+                pose.update(assets.get_model(instance.model));
+            }
+        }
+    }
+
     /// Copies object transforms to their rendered instances.
     pub(super) fn sync_transforms(&mut self) {
         for object in self.objects.values() {
@@ -318,6 +327,103 @@ impl<'a> Context<'a> {
         }
         self.world.grass_ground = Some(GrassGround { triangles, mask });
         Ok(())
+    }
+
+    // -----------------------------------------------------------------------
+    // Bones
+    // -----------------------------------------------------------------------
+
+    /// Rotates `bone` (any node of the object's model, usually a skeleton
+    /// joint) by `rotation` on top of its rest pose, in the bone's own space;
+    /// its children follow. Replaces what the previous call set for this bone.
+    ///
+    /// The first call moves the object to the dynamic instance buffer.
+    pub fn set_bone_rotation(
+        &mut self,
+        id: GameObjectId,
+        bone: &str,
+        rotation: Quat,
+    ) -> anyhow::Result<()> {
+        let world = &mut *self.world;
+        let object = world
+            .objects
+            .get(id)
+            .context("set_bone_rotation: object doesn't exist")?;
+        let instance = object
+            .instance
+            .and_then(|k| world.scene.instances.get_mut(k))
+            .with_context(|| format!("set_bone_rotation: {} has no model", object.name))?;
+        let model = self.assets.get_model(instance.model);
+        let node = model
+            .node_index(bone)
+            .with_context(|| format!("set_bone_rotation: {} has no bone {bone}", object.name))?;
+
+        let pose = match &mut instance.pose {
+            Some(pose) => pose,
+            None => {
+                world.static_dirty |= instance.mobility == Mobility::Static;
+                instance.pose.insert(Pose::rest(model))
+            }
+        };
+        let (scale, rest_rotation, translation) =
+            model.nodes[node].local.to_scale_rotation_translation();
+        pose.local[node] =
+            Mat4::from_scale_rotation_translation(scale, rest_rotation * rotation, translation);
+        pose.dirty = true;
+        Ok(())
+    }
+
+    /// Puts every bone of the object back in its rest pose.
+    pub fn reset_pose(&mut self, id: GameObjectId) {
+        let world = &mut *self.world;
+        let Some(instance) = world
+            .objects
+            .get(id)
+            .and_then(|o| o.instance)
+            .and_then(|k| world.scene.instances.get_mut(k))
+        else {
+            return;
+        };
+        if instance.pose.take().is_some() {
+            world.static_dirty |= instance.mobility == Mobility::Static;
+        }
+    }
+
+    /// World transform of `bone`, including this frame's `set_bone_rotation`
+    /// calls (e.g. to attach an object to a hand).
+    pub fn bone_transform(&self, id: GameObjectId, bone: &str) -> Option<Mat4> {
+        let object = self.world.objects.get(id)?;
+        let instance = self.world.scene.instances.get(object.instance?)?;
+        let model = self.assets.get_model(instance.model);
+        // Walk up to the root: the pose's model_space may be out of date.
+        let mut transform = Mat4::IDENTITY;
+        let mut node = model.node_index(bone);
+        while let Some(i) = node {
+            let local = instance.pose.as_ref().map_or(model.nodes[i].local, |p| p.local[i]);
+            transform = local * transform;
+            node = model.nodes[i].parent;
+        }
+        Some(object.transform.mat4() * transform)
+    }
+
+    /// Names of the skeleton joints of the object's model, to find a bone's name.
+    pub fn bone_names(&self, id: GameObjectId) -> Vec<&str> {
+        let Some(instance) = self
+            .world
+            .objects
+            .get(id)
+            .and_then(|o| o.instance)
+            .and_then(|k| self.world.scene.instances.get(k))
+        else {
+            return Vec::new();
+        };
+        let model = self.assets.get_model(instance.model);
+        model
+            .skins
+            .iter()
+            .flat_map(|skin| &skin.joints)
+            .map(|&joint| model.nodes[joint].name.as_str())
+            .collect()
     }
 
     // -----------------------------------------------------------------------
@@ -592,7 +698,7 @@ impl ObjectBuilder<'_, '_> {
             transform: object.transform.mat4(),
             mobility,
             bodies: Vec::new(),
-            node_overrides: None,
+            pose: None,
         }));
         world.static_dirty |= mobility == Mobility::Static;
         Ok(self)

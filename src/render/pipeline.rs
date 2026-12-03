@@ -1,9 +1,11 @@
 //! Render pipelines for the three glTF alpha modes, each in a single-sided
-//! (back-face culled) and a double-sided (no culling) variant: 6 in total,
-//! all built from one shader module.
+//! (back-face culled) and a double-sided (no culling) variant, and each of
+//! those for static and skinned meshes: 12 in total, all built from one
+//! shader module.
 //!
 //! Shader entry points expected in the module:
-//!   vs_main  - shared vertex shader
+//!   vs_main     - vertex shader for static meshes
+//!   vs_skinned  - vertex shader for skinned meshes (skin vertex buffer in slot 1)
 //!   fs_main  - opaque and blend
 //!   fs_mask  - alpha test with `discard`
 //!
@@ -14,6 +16,7 @@ use crate::render::bindgroup::{
     GlobalBindGroupLayout, InstanceBufferBindGroupLayout, MaterialBindGroupLayout,
 };
 use crate::render::material::AlphaMode;
+use crate::render::vertex::{SkinVertex, Vertex};
 
 pub struct MaterialPipelineLayout {
     layout: wgpu::PipelineLayout,
@@ -44,8 +47,8 @@ impl MaterialPipelineLayout {
 }
 
 pub struct MaterialPipelines {
-    // [alpha_mode][double_sided as usize]
-    pipelines: [[wgpu::RenderPipeline; 2]; 3],
+    // [skinned as usize][alpha_mode][double_sided as usize]
+    pipelines: [[[wgpu::RenderPipeline; 2]; 3]; 2],
 }
 
 impl MaterialPipelines {
@@ -58,37 +61,49 @@ impl MaterialPipelines {
         vertex_layouts: &[Option<wgpu::VertexBufferLayout>],
         color_format: wgpu::TextureFormat,
     ) -> Self {
-        let make = |mode: AlphaMode, double_sided: bool| {
-            Self::create(
-                device,
-                shader,
-                layout,
-                vertex_layouts,
-                color_format,
-                mode,
-                double_sided,
-            )
-        };
-        Self {
-            pipelines: [
+        let mut skinned_layouts = vertex_layouts.to_vec();
+        skinned_layouts.push(Some(SkinVertex::desc()));
+        let make = |skinned: bool| {
+            let (vertex_entry, layouts) = if skinned {
+                ("vs_skinned", &skinned_layouts[..])
+            } else {
+                ("vs_main", vertex_layouts)
+            };
+            let make = |mode: AlphaMode, double_sided: bool| {
+                Self::create(
+                    device,
+                    shader,
+                    layout,
+                    vertex_entry,
+                    layouts,
+                    color_format,
+                    mode,
+                    double_sided,
+                )
+            };
+            [
                 [
                     make(AlphaMode::Opaque, false),
                     make(AlphaMode::Opaque, true),
                 ],
                 [make(AlphaMode::Mask, false), make(AlphaMode::Mask, true)],
                 [make(AlphaMode::Blend, false), make(AlphaMode::Blend, true)],
-            ],
+            ]
+        };
+        Self {
+            pipelines: [make(false), make(true)],
         }
     }
 
-    pub fn get(&self, mode: AlphaMode, double_sided: bool) -> &wgpu::RenderPipeline {
-        &self.pipelines[mode as usize][double_sided as usize]
+    pub fn get(&self, mode: AlphaMode, double_sided: bool, skinned: bool) -> &wgpu::RenderPipeline {
+        &self.pipelines[skinned as usize][mode as usize][double_sided as usize]
     }
 
     fn create(
         device: &wgpu::Device,
         shader: &wgpu::ShaderModule,
         layout: &MaterialPipelineLayout,
+        vertex_entry: &str,
         vertex_layouts: &[Option<wgpu::VertexBufferLayout>],
         color_format: wgpu::TextureFormat,
         mode: AlphaMode,
@@ -102,9 +117,10 @@ impl MaterialPipelines {
         };
 
         let label = format!(
-            "material {:?}{}",
+            "material {:?}{}{}",
             mode,
-            if double_sided { " double-sided" } else { "" }
+            if double_sided { " double-sided" } else { "" },
+            if vertex_entry == "vs_skinned" { " skinned" } else { "" }
         );
 
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -112,7 +128,7 @@ impl MaterialPipelines {
             layout: Some(layout.layout()),
             vertex: wgpu::VertexState {
                 module: shader,
-                entry_point: Some("vs_main"),
+                entry_point: Some(vertex_entry),
                 compilation_options: Default::default(),
                 buffers: vertex_layouts,
             },

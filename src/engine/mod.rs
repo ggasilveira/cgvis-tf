@@ -186,6 +186,7 @@ impl Engine {
         }
 
         self.world.sync_transforms();
+        self.world.sync_poses(&self.assets);
         if self.world.static_dirty {
             self.render
                 .scene_render
