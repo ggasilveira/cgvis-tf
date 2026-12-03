@@ -8,14 +8,32 @@ pub struct Mesh {
     pub index_buffer: Buffer<[ModelIndex]>,
     pub num_elements: u32,
     pub material: MaterialId,
+    /// Bone indices and weights per vertex (vertex buffer slot 1), when the
+    /// mesh has them. Only used when its node has a skin.
+    pub skin_buffer: Option<Buffer<[SkinVertex]>>,
     /// CPU copy of the geometry, for baking (e.g. the grass heightmap).
     pub positions: Vec<Vec3>,
     pub indices: Vec<u32>,
 }
 
 pub struct Model {
+    /// Parents always come before their children.
     pub nodes: Vec<Node>,
     pub roots: Vec<usize>,
+    pub skins: Vec<Skin>,
+}
+impl Model {
+    pub fn node_index(&self, name: &str) -> Option<usize> {
+        self.nodes.iter().position(|n| n.name == name)
+    }
+}
+
+/// The bones that deform a skinned mesh.
+pub struct Skin {
+    /// Node of each joint. A vertex's joint index `j` refers to `joints[j]`.
+    pub joints: Vec<usize>,
+    /// Takes a vertex from the mesh's space into joint `j`'s rest space.
+    pub inverse_bind: Vec<Mat4>,
 }
 
 #[derive(Debug, Clone)]
@@ -33,4 +51,7 @@ pub struct Node {
     pub local: Mat4,       // relative from parent, straight from GLTF
     pub model_space: Mat4, // precomputed, relative to model root
     pub kind: NodeKind,
+    /// Index into `Model::skins` if the node's meshes are skinned. The node's
+    /// own transform is then ignored: the joints place the vertices.
+    pub skin: Option<usize>,
 }

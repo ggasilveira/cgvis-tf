@@ -31,14 +31,20 @@ use glam::{Mat3, Mat4, Vec3};
 pub struct InstanceData {
     pub model: [[f32; 4]; 4],
     pub normal: [[f32; 4]; 3],
+    /// Skinned meshes: where this instance's joint matrices start.
+    pub joint_offset: u32,
+    // WGSL rounds the struct size up to its 16-byte alignment
+    _pad: [u32; 3],
 }
 impl InstanceData {
-    pub fn new(world: Mat4) -> Self {
+    pub fn new(world: Mat4, joint_offset: u32) -> Self {
         let n = Mat3::from_mat4(world).inverse().transpose();
         let c = |v: glam::Vec3| [v.x, v.y, v.z, 0.0];
         Self {
             model: world.to_cols_array_2d(),
             normal: [c(n.x_axis), c(n.y_axis), c(n.z_axis)],
+            joint_offset,
+            _pad: [0; 3],
         }
     }
 }
@@ -54,6 +60,7 @@ struct SortKey(u64);
 impl SortKey {
     const ALPHA_SHIFT: u64 = 62;
     const DS_SHIFT: u64 = 61;
+    const SKINNED_SHIFT: u64 = 60;
     fn alpha_mode(self) -> AlphaMode {
         match self.0 >> Self::ALPHA_SHIFT {
             0 => AlphaMode::Opaque,
@@ -64,13 +71,17 @@ impl SortKey {
     fn double_sided(self) -> bool {
         (self.0 >> Self::DS_SHIFT) & 1 != 0
     }
-    fn new(alpha_mode: AlphaMode, double_sided: bool, hint: SortHint) -> Self {
-        let high =
-            (alpha_mode as u64) << Self::ALPHA_SHIFT | (double_sided as u64) << Self::DS_SHIFT;
+    fn skinned(self) -> bool {
+        (self.0 >> Self::SKINNED_SHIFT) & 1 != 0
+    }
+    fn new(alpha_mode: AlphaMode, double_sided: bool, skinned: bool, hint: SortHint) -> Self {
+        let high = (alpha_mode as u64) << Self::ALPHA_SHIFT
+            | (double_sided as u64) << Self::DS_SHIFT
+            | (skinned as u64) << Self::SKINNED_SHIFT;
         let low = match hint {
             SortHint::Distance(d) => (!d.max(0.0).to_bits()) as u64, // farthest first
             SortHint::Material { material, mesh } => {
-                (material.0 as u64 & 0x1FFF_FFFF) << 32 | mesh.0 as u64
+                (material.0 as u64 & 0x0FFF_FFFF) << 32 | mesh.0 as u64
             }
         };
         Self(high | low)
@@ -93,6 +104,7 @@ pub struct DrawItem {
     material: MaterialId,
     mesh: MeshId,
     world: Mat4,
+    joint_offset: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,6 +125,10 @@ pub struct InstanceBuffer {
     buffer: wgpu::Buffer,
     bind_group: InstanceBufferBindGroup,
     capacity: u64, // in entries
+    /// Joint matrices of every skinned instance drawn from this buffer.
+    joint_buffer: wgpu::Buffer,
+    joint_capacity: u64, // in matrices
+    joints: Vec<[[f32; 4]; 4]>,
     draw_items: Vec<DrawItem>,
     batches: Vec<Batch>,
     // mode m occupies mode_offsets[m]..mode_offsets[m + 1].
@@ -131,11 +147,16 @@ impl InstanceBuffer {
         capacity: u64,
     ) -> Self {
         let capacity = capacity.max(64);
-        let (buffer, bind_group) = Self::create(device, layout, capacity);
+        let joint_capacity = 64;
+        let (buffer, joint_buffer, bind_group) =
+            Self::create(device, layout, capacity, joint_capacity);
         Self {
             buffer,
             bind_group,
             capacity,
+            joint_buffer,
+            joint_capacity,
+            joints: Vec::new(),
             batches: Vec::new(),
             draw_items: Vec::new(),
             mode_offsets: [0; 4],
@@ -148,24 +169,33 @@ impl InstanceBuffer {
         device: &wgpu::Device,
         layout: &InstanceBufferBindGroupLayout,
         capacity: u64,
-    ) -> (wgpu::Buffer, InstanceBufferBindGroup) {
+        joint_capacity: u64,
+    ) -> (wgpu::Buffer, wgpu::Buffer, InstanceBufferBindGroup) {
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("instance buffer"),
             size: capacity * Self::ENTRY_SIZE,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let bind_group = InstanceBufferBindGroup::new(device, layout, &buffer);
-        (buffer, bind_group)
+        let joint_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("joint buffer"),
+            size: joint_capacity * std::mem::size_of::<Mat4>() as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind_group = InstanceBufferBindGroup::new(device, layout, &buffer, &joint_buffer);
+        (buffer, joint_buffer, bind_group)
     }
 
     pub fn bind_group(&self) -> &wgpu::BindGroup {
         self.bind_group.bind_group()
     }
-    fn belongs_here(&self, mobility: Mobility, mode: AlphaMode) -> bool {
+    /// Posed instances change whenever their bones move, so they're always dynamic.
+    fn belongs_here(&self, mobility: Mobility, mode: AlphaMode, posed: bool) -> bool {
+        let dynamic = mobility == Mobility::Dynamic || mode == AlphaMode::Blend || posed;
         match self.kind {
-            BufferKind::Static => mobility == Mobility::Static && mode != AlphaMode::Blend,
-            BufferKind::Dynamic => mobility == Mobility::Dynamic || mode == AlphaMode::Blend,
+            BufferKind::Static => !dynamic,
+            BufferKind::Dynamic => dynamic,
         }
     }
 
@@ -192,7 +222,7 @@ impl InstanceBuffer {
         let mut next_mode = 0;
 
         for (index, item) in self.draw_items.iter().enumerate() {
-            data.push(InstanceData::new(item.world));
+            data.push(InstanceData::new(item.world, item.joint_offset));
             let mode = item.key.alpha_mode() as usize;
             // we're creating a new batch if anything needs to be changed in the pipeline
             let new_batch = match self.batches.last() {
@@ -223,10 +253,14 @@ impl InstanceBuffer {
 
         // Grow (doubling) when needed. The bind group must be recreated with it.
         let needed = data.len() as u64;
-        if needed > self.capacity {
-            self.capacity = needed.next_power_of_two();
-            let (buffer, bind_group) = Self::create(&context.device, layout, self.capacity);
+        let joints_needed = self.joints.len() as u64;
+        if needed > self.capacity || joints_needed > self.joint_capacity {
+            self.capacity = self.capacity.max(needed.next_power_of_two());
+            self.joint_capacity = self.joint_capacity.max(joints_needed.next_power_of_two());
+            let (buffer, joint_buffer, bind_group) =
+                Self::create(&context.device, layout, self.capacity, self.joint_capacity);
             self.buffer = buffer;
+            self.joint_buffer = joint_buffer;
             self.bind_group = bind_group;
         }
 
@@ -235,34 +269,69 @@ impl InstanceBuffer {
                 .queue
                 .write_buffer(&self.buffer, 0, bytemuck::cast_slice(&data));
         }
+        if !self.joints.is_empty() {
+            context
+                .queue
+                .write_buffer(&self.joint_buffer, 0, bytemuck::cast_slice(&self.joints));
+        }
         self.dirty = false;
     }
 
     // only collect the relevant instances from the scene for this type of buffer
     fn collect(&mut self, scene: &Scene, camera_pos: Vec3, assets: &AssetManager) {
         self.draw_items.clear();
+        self.joints.clear();
         for instance in scene.instances.values() {
             let model = assets.get_model(instance.model);
+            // Posed instances use their own node transforms.
+            let model_space = |node: usize| match &instance.pose {
+                Some(pose) => pose.model_space[node],
+                None => model.nodes[node].model_space,
+            };
+            // Where each of the model's skins starts in `joints`, once
+            // computed for this instance.
+            let mut skin_offsets = vec![None; model.skins.len()];
 
             for (node_index, node) in model.nodes.iter().enumerate() {
                 let NodeKind::Mesh(meshes) = &node.kind else {
                     continue;
                 };
 
-                // Animated instances use their own node transforms.
-                let model_space = match &instance.node_overrides {
-                    Some(overrides) => overrides[node_index],
-                    None => node.model_space,
-                };
-                let world = instance.transform * model_space;
-
                 for &mesh in meshes {
-                    let material_handle = assets.get_mesh(mesh).material;
+                    let mesh_data = assets.get_mesh(mesh);
+                    let material_handle = mesh_data.material;
                     let material = assets.get_material(material_handle);
 
-                    if !self.belongs_here(instance.mobility, material.alpha_mode) {
+                    if !self.belongs_here(
+                        instance.mobility,
+                        material.alpha_mode,
+                        instance.pose.is_some(),
+                    ) {
                         continue;
                     }
+
+                    let skin = node.skin.filter(|_| mesh_data.skin_buffer.is_some());
+                    // A skinned mesh's vertices are placed by its joints, which
+                    // are already in model space: its node's transform is ignored.
+                    let (world, joint_offset) = match skin {
+                        Some(skin) => {
+                            let offset = *skin_offsets[skin].get_or_insert_with(|| {
+                                let offset = self.joints.len() as u32;
+                                let skin = &model.skins[skin];
+                                self.joints.extend(
+                                    skin.joints.iter().zip(&skin.inverse_bind).map(
+                                        |(&joint, inverse_bind)| {
+                                            (model_space(joint) * *inverse_bind)
+                                                .to_cols_array_2d()
+                                        },
+                                    ),
+                                );
+                                offset
+                            });
+                            (instance.transform, offset)
+                        }
+                        None => (instance.transform * model_space(node_index), 0),
+                    };
 
                     let hint = if material.alpha_mode == AlphaMode::Blend {
                         SortHint::Distance((camera_pos - world.w_axis.truncate()).length())
@@ -274,10 +343,16 @@ impl InstanceBuffer {
                     };
 
                     self.draw_items.push(DrawItem {
-                        key: SortKey::new(material.alpha_mode, material.double_sided, hint),
+                        key: SortKey::new(
+                            material.alpha_mode,
+                            material.double_sided,
+                            skin.is_some(),
+                            hint,
+                        ),
                         material: material_handle,
                         mesh,
                         world,
+                        joint_offset,
                     });
                 }
             }
@@ -301,14 +376,19 @@ impl InstanceBuffer {
 
         pass.set_bind_group(bindgroup::INSTANCES_GROUP, self.bind_group(), &[]);
 
-        let mut current_pipeline: Option<(AlphaMode, bool)> = None;
+        let mut current_pipeline: Option<(AlphaMode, bool, bool)> = None;
         let mut current_material: Option<MaterialId> = None;
 
         for batch in batches {
-            // pipeline: change only when batch mode or culling changes.
-            let pipeline_key = (batch.key.alpha_mode(), batch.key.double_sided());
+            // pipeline: change only when batch mode, culling or skinning changes.
+            let pipeline_key = (
+                batch.key.alpha_mode(),
+                batch.key.double_sided(),
+                batch.key.skinned(),
+            );
             if current_pipeline != Some(pipeline_key) {
-                pass.set_pipeline(pipelines.get(pipeline_key.0, pipeline_key.1));
+                let (mode, double_sided, skinned) = pipeline_key;
+                pass.set_pipeline(pipelines.get(mode, double_sided, skinned));
                 current_pipeline = Some(pipeline_key);
             }
 
@@ -324,6 +404,9 @@ impl InstanceBuffer {
             // a batch hold all instances of this mesh
             let mesh = assets.get_mesh(batch.mesh);
             pass.set_vertex_buffer(0, mesh.vertex_buffer.buffer().slice(..));
+            if let (true, Some(skin)) = (batch.key.skinned(), &mesh.skin_buffer) {
+                pass.set_vertex_buffer(1, skin.buffer().slice(..));
+            }
             pass.set_index_buffer(
                 mesh.index_buffer.buffer().slice(..),
                 wgpu::IndexFormat::Uint32,

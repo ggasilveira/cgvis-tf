@@ -218,6 +218,17 @@ impl InstanceBufferBindGroupLayout {
                     },
                     count: None,
                 },
+                // joint matrices of the skinned instances
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
             label: Some("instance_buffer_bind_group_layout"),
         }
@@ -240,13 +251,20 @@ impl InstanceBufferBindGroup {
         device: &wgpu::Device,
         layout: &InstanceBufferBindGroupLayout,
         instance_buffer: &wgpu::Buffer,
+        joint_buffer: &wgpu::Buffer,
     ) -> Self {
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             layout: &layout.layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: instance_buffer.as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: instance_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: joint_buffer.as_entire_binding(),
+                },
+            ],
             label: Some("instance buffer bind group"),
         });
         Self { bind_group }
