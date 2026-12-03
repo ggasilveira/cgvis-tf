@@ -61,6 +61,7 @@ impl SortKey {
     const ALPHA_SHIFT: u64 = 62;
     const DS_SHIFT: u64 = 61;
     const SKINNED_SHIFT: u64 = 60;
+    const MIRRORED_SHIFT: u64 = 59;
     fn alpha_mode(self) -> AlphaMode {
         match self.0 >> Self::ALPHA_SHIFT {
             0 => AlphaMode::Opaque,
@@ -74,14 +75,24 @@ impl SortKey {
     fn skinned(self) -> bool {
         (self.0 >> Self::SKINNED_SHIFT) & 1 != 0
     }
-    fn new(alpha_mode: AlphaMode, double_sided: bool, skinned: bool, hint: SortHint) -> Self {
+    fn mirrored(self) -> bool {
+        (self.0 >> Self::MIRRORED_SHIFT) & 1 != 0
+    }
+    fn new(
+        alpha_mode: AlphaMode,
+        double_sided: bool,
+        skinned: bool,
+        mirrored: bool,
+        hint: SortHint,
+    ) -> Self {
         let high = (alpha_mode as u64) << Self::ALPHA_SHIFT
             | (double_sided as u64) << Self::DS_SHIFT
-            | (skinned as u64) << Self::SKINNED_SHIFT;
+            | (skinned as u64) << Self::SKINNED_SHIFT
+            | (mirrored as u64) << Self::MIRRORED_SHIFT;
         let low = match hint {
             SortHint::Distance(d) => (!d.max(0.0).to_bits()) as u64, // farthest first
             SortHint::Material { material, mesh } => {
-                (material.0 as u64 & 0x0FFF_FFFF) << 32 | mesh.0 as u64
+                (material.0 as u64 & 0x07FF_FFFF) << 32 | mesh.0 as u64
             }
         };
         Self(high | low)
@@ -347,6 +358,9 @@ impl InstanceBuffer {
                             material.alpha_mode,
                             material.double_sided,
                             skin.is_some(),
+                            // An odd number of negative scale axes mirrors the
+                            // mesh and reverses its triangle winding.
+                            world.determinant() < 0.0,
                             hint,
                         ),
                         material: material_handle,
@@ -376,19 +390,21 @@ impl InstanceBuffer {
 
         pass.set_bind_group(bindgroup::INSTANCES_GROUP, self.bind_group(), &[]);
 
-        let mut current_pipeline: Option<(AlphaMode, bool, bool)> = None;
+        let mut current_pipeline: Option<(AlphaMode, bool, bool, bool)> = None;
         let mut current_material: Option<MaterialId> = None;
 
         for batch in batches {
-            // pipeline: change only when batch mode, culling or skinning changes.
+            // pipeline: change only when batch mode, culling, skinning or
+            // mirroring changes.
             let pipeline_key = (
                 batch.key.alpha_mode(),
                 batch.key.double_sided(),
                 batch.key.skinned(),
+                batch.key.mirrored(),
             );
             if current_pipeline != Some(pipeline_key) {
-                let (mode, double_sided, skinned) = pipeline_key;
-                pass.set_pipeline(pipelines.get(mode, double_sided, skinned));
+                let (mode, double_sided, skinned, mirrored) = pipeline_key;
+                pass.set_pipeline(pipelines.get(mode, double_sided, skinned, mirrored));
                 current_pipeline = Some(pipeline_key);
             }
 
@@ -445,3 +461,26 @@ impl InstanceBuffer {
 //         min_binding_size: None,
 //     },
 // ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sort_key_flags_and_fields_dont_overlap() {
+        let hint = SortHint::Material {
+            material: MaterialId(0x07FF_FFFF),
+            mesh: MeshId(u32::MAX as usize),
+        };
+        for mode in [AlphaMode::Opaque, AlphaMode::Mask, AlphaMode::Blend] {
+            for flags in 0..8u8 {
+                let (ds, skinned, mirrored) = (flags & 1 != 0, flags & 2 != 0, flags & 4 != 0);
+                let key = SortKey::new(mode, ds, skinned, mirrored, hint);
+                assert_eq!(key.alpha_mode(), mode);
+                assert_eq!(key.double_sided(), ds);
+                assert_eq!(key.skinned(), skinned);
+                assert_eq!(key.mirrored(), mirrored);
+            }
+        }
+    }
+}

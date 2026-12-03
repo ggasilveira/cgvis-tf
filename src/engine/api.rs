@@ -575,17 +575,29 @@ impl<'a> Context<'a> {
         transform: Transform,
     ) -> anyhow::Result<GameObjectId> {
         let mobility = self.prefab(name)?.mobility;
-        self.spawn_prefab_with(name, transform, convert_mobility(mobility))
+        self.spawn_prefab_with(name, transform, convert_mobility(mobility), true)
     }
 
     /// Spawns every instance in a level file. Returns the spawned objects.
+    ///
+    /// Instances with a negative scale on any axis are mirrored copies (e.g.
+    /// reflections under water): they get no colliders, since collision
+    /// ignores height and would put invisible walls where the original is.
     pub fn load_level(&mut self, path: impl AsRef<Path>) -> anyhow::Result<Vec<GameObjectId>> {
         let level = LevelDef::load(path.as_ref())?;
         let mut ids = Vec::with_capacity(level.instances.len());
         for def in &level.instances {
             let mobility = def.mobility(self.prefab(&def.prefab)?);
             let transform = Transform::from(def.transform());
-            ids.push(self.spawn_prefab_with(&def.prefab, transform, convert_mobility(mobility))?);
+            // the file's scale, not the decomposed transform's: decomposing
+            // can move a negative sign into the rotation
+            let colliders = def.scale.iter().all(|&s| s >= 0.0);
+            ids.push(self.spawn_prefab_with(
+                &def.prefab,
+                transform,
+                convert_mobility(mobility),
+                colliders,
+            )?);
         }
         Ok(ids)
     }
@@ -606,11 +618,16 @@ impl<'a> Context<'a> {
         name: &str,
         transform: Transform,
         mobility: Mobility,
+        with_colliders: bool,
     ) -> anyhow::Result<GameObjectId> {
         let prefab = self.prefab(name)?;
         let model = prefab.model.clone();
-        let from_model = prefab.colliders == Some(ColliderSource::Model);
-        let colliders: Vec<_> = prefab.collider_defs.iter().map(convert_collider).collect();
+        let from_model = with_colliders && prefab.colliders == Some(ColliderSource::Model);
+        let colliders: Vec<_> = if with_colliders {
+            prefab.collider_defs.iter().map(convert_collider).collect()
+        } else {
+            Vec::new()
+        };
 
         let mut object = self
             .spawn(name)

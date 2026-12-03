@@ -1,7 +1,11 @@
 //! Render pipelines for the three glTF alpha modes, each in a single-sided
-//! (back-face culled) and a double-sided (no culling) variant, and each of
-//! those for static and skinned meshes: 12 in total, all built from one
-//! shader module.
+//! (back-face culled) and a double-sided (no culling) variant, each of those
+//! for static and skinned meshes, and each of those for normal and mirrored
+//! (negative scale) instances: 24 in total, all built from one shader module.
+//!
+//! Mirroring reverses a mesh's triangle winding, so mirrored pipelines treat
+//! clockwise triangles as front faces. That keeps both back-face culling and
+//! the shader's `front_facing` (double-sided lighting) correct.
 //!
 //! Shader entry points expected in the module:
 //!   vs_main     - vertex shader for static meshes
@@ -47,8 +51,8 @@ impl MaterialPipelineLayout {
 }
 
 pub struct MaterialPipelines {
-    // [skinned as usize][alpha_mode][double_sided as usize]
-    pipelines: [[[wgpu::RenderPipeline; 2]; 3]; 2],
+    // [mirrored as usize][skinned as usize][alpha_mode][double_sided as usize]
+    pipelines: [[[[wgpu::RenderPipeline; 2]; 3]; 2]; 2],
 }
 
 impl MaterialPipelines {
@@ -63,7 +67,7 @@ impl MaterialPipelines {
     ) -> Self {
         let mut skinned_layouts = vertex_layouts.to_vec();
         skinned_layouts.push(Some(SkinVertex::desc()));
-        let make = |skinned: bool| {
+        let make = |skinned: bool, mirrored: bool| {
             let (vertex_entry, layouts) = if skinned {
                 ("vs_skinned", &skinned_layouts[..])
             } else {
@@ -79,6 +83,7 @@ impl MaterialPipelines {
                     color_format,
                     mode,
                     double_sided,
+                    mirrored,
                 )
             };
             [
@@ -91,12 +96,21 @@ impl MaterialPipelines {
             ]
         };
         Self {
-            pipelines: [make(false), make(true)],
+            pipelines: [
+                [make(false, false), make(true, false)],
+                [make(false, true), make(true, true)],
+            ],
         }
     }
 
-    pub fn get(&self, mode: AlphaMode, double_sided: bool, skinned: bool) -> &wgpu::RenderPipeline {
-        &self.pipelines[skinned as usize][mode as usize][double_sided as usize]
+    pub fn get(
+        &self,
+        mode: AlphaMode,
+        double_sided: bool,
+        skinned: bool,
+        mirrored: bool,
+    ) -> &wgpu::RenderPipeline {
+        &self.pipelines[mirrored as usize][skinned as usize][mode as usize][double_sided as usize]
     }
 
     fn create(
@@ -108,6 +122,7 @@ impl MaterialPipelines {
         color_format: wgpu::TextureFormat,
         mode: AlphaMode,
         double_sided: bool,
+        mirrored: bool,
     ) -> wgpu::RenderPipeline {
         // Everything that differs between the alpha modes is in this match.
         let (fragment_entry, blend, depth_write) = match mode {
@@ -117,10 +132,11 @@ impl MaterialPipelines {
         };
 
         let label = format!(
-            "material {:?}{}{}",
+            "material {:?}{}{}{}",
             mode,
             if double_sided { " double-sided" } else { "" },
-            if vertex_entry == "vs_skinned" { " skinned" } else { "" }
+            if vertex_entry == "vs_skinned" { " skinned" } else { "" },
+            if mirrored { " mirrored" } else { "" }
         );
 
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -144,8 +160,13 @@ impl MaterialPipelines {
             }),
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
-                // glTF uses counter-clockwise front faces, same as wgpu's default
-                front_face: wgpu::FrontFace::Ccw,
+                // glTF uses counter-clockwise front faces, same as wgpu's
+                // default; mirroring turns them clockwise.
+                front_face: if mirrored {
+                    wgpu::FrontFace::Cw
+                } else {
+                    wgpu::FrontFace::Ccw
+                },
                 cull_mode: if double_sided {
                     None
                 } else {
