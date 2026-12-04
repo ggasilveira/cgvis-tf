@@ -29,10 +29,15 @@ impl RenderContext {
             force_fallback_adapter: false,
             apply_limit_buckets: true,
         }))?;
+        // Mirrors clip away what's behind them with a clip distance.
+        anyhow::ensure!(
+            adapter.features().contains(wgpu::Features::CLIP_DISTANCES),
+            "the GPU doesn't support clip distances (needed for mirrors)"
+        );
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
                 label: None,
-                required_features: wgpu::Features::empty(),
+                required_features: wgpu::Features::CLIP_DISTANCES,
                 experimental_features: wgpu::ExperimentalFeatures::disabled(),
                 required_limits: wgpu::Limits::default(),
                 memory_hints: Default::default(),
