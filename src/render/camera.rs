@@ -20,6 +20,18 @@ impl Camera {
             zfar,
         }
     }
+    /// World to view space.
+    pub fn view(&self) -> glam::Mat4 {
+        glam::camera::rh::view::look_at_mat4(self.eye, self.target, Vec3::Y)
+    }
+    /// View to clip space (0..1 depth).
+    pub fn projection(&self) -> glam::Mat4 {
+        glam::camera::rh::proj::directx::perspective(self.fovy, self.aspect, self.znear, self.zfar)
+    }
+    /// Normalized view direction.
+    pub fn forward(&self) -> Vec3 {
+        (self.target - self.eye).normalize()
+    }
     pub fn build_matrix(&self) -> glam::Mat4 {
         use glam::prelude::*;
         let up = Vec3::Y;

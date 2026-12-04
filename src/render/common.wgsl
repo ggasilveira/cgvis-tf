@@ -4,6 +4,10 @@ struct Camera {
     view_pos: vec4<f32>,
     view_proj: mat4x4<f32>,
     inv_view_proj: mat4x4<f32>,
+    // world-space plane: geometry with dot(xyz, p) + w < 0 is clipped
+    clip_plane: vec4<f32>,
+    // (width, height, 1 / width, 1 / height) in pixels
+    screen: vec4<f32>,
 }
 
 @group(0) @binding(0)

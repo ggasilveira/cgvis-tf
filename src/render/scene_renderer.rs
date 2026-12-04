@@ -80,19 +80,20 @@ impl SceneRenderer {
 
     /// Opaque, then alpha-tested geometry from both buffers.
     /// The frame bind group (group 0) must already be set on the pass.
-    pub fn draw_solid(&self, pass: &mut wgpu::RenderPass, assets: &AssetManager) {
+    /// `flip`: the view is mirrored (see `InstanceBuffer::draw_mode`).
+    pub fn draw_solid(&self, pass: &mut wgpu::RenderPass, assets: &AssetManager, flip: bool) {
         for mode in [AlphaMode::Opaque, AlphaMode::Mask] {
             self.static_instances
-                .draw_mode(pass, assets, &self.pipelines, mode);
+                .draw_mode(pass, assets, &self.pipelines, mode, flip);
             self.dynamic_instances
-                .draw_mode(pass, assets, &self.pipelines, mode);
+                .draw_mode(pass, assets, &self.pipelines, mode, flip);
         }
     }
 
     /// Blended geometry, back to front. Only the dynamic buffer has any.
-    pub fn draw_transparent(&self, pass: &mut wgpu::RenderPass, assets: &AssetManager) {
+    pub fn draw_transparent(&self, pass: &mut wgpu::RenderPass, assets: &AssetManager, flip: bool) {
         self.dynamic_instances
-            .draw_mode(pass, assets, &self.pipelines, AlphaMode::Blend);
+            .draw_mode(pass, assets, &self.pipelines, AlphaMode::Blend, flip);
     }
 }
 

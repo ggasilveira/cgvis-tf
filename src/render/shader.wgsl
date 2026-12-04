@@ -1,3 +1,5 @@
+enable clip_distances;
+
 // `common.wgsl` is prepended: camera, lights, sample_light, sky_color, apply_fog.
 
 struct VertexInput {
@@ -19,6 +21,18 @@ struct InstanceData {
     joint_offset: u32,
 }
 struct VertexOutput {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) tex_coords: vec2<f32>,
+    @location(1) world_position: vec3<f32>,
+    @location(2) world_normal: vec3<f32>,
+    @location(3) world_tangent: vec3<f32>,
+    @location(4) world_bitangent: vec3<f32>,
+    // negative behind camera.clip_plane: cut away in mirror reflections
+    @builtin(clip_distances) clip_distances: array<f32, 1>,
+}
+// VertexOutput as the fragment shader sees it (clip distances are
+// vertex-only).
+struct FragmentInput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) tex_coords: vec2<f32>,
     @location(1) world_position: vec3<f32>,
@@ -59,6 +73,7 @@ fn transform_vertex(v: VertexInput, inst: InstanceData, skin: mat4x4<f32>) -> Ve
     out.world_normal = inst.normal * (skin3 * v.normal);
     out.world_tangent = inst.normal * (skin3 * v.tangent);
     out.world_bitangent = inst.normal * (skin3 * v.bitangent);
+    out.clip_distances[0] = dot(camera.clip_plane.xyz, out.world_position) + camera.clip_plane.w;
     return out;
 }
 
@@ -100,7 +115,7 @@ var<uniform> mat_settings: MaterialUniform;
 const AMBIENT: vec3<f32> = vec3(0.0);
 
 // World-space normal from the vertex frame and the normal map.
-fn surface_normal(in: VertexOutput, front_facing: bool) -> vec3<f32> {
+fn surface_normal(in: FragmentInput, front_facing: bool) -> vec3<f32> {
     var tangent_normal = textureSample(t_normal, s_normal, in.tex_coords).xyz * 2.0 - 1.0;
     tangent_normal = vec3(tangent_normal.xy * mat_settings.normal_scale, tangent_normal.z);
     let tbn = mat3x3<f32>(
@@ -123,7 +138,7 @@ struct Shaded {
 }
 
 // Blinn-Phong driven by the glTF metallic/roughness parameters. No fog.
-fn shade(in: VertexOutput, front_facing: bool) -> Shaded {
+fn shade(in: FragmentInput, front_facing: bool) -> Shaded {
     let albedo = textureSample(t_diffuse, s_diffuse, in.tex_coords) * mat_settings.base_color;
     let n = surface_normal(in, front_facing);
     let view_dir = normalize(camera.view_pos.xyz - in.world_position);
@@ -151,14 +166,14 @@ fn shade(in: VertexOutput, front_facing: bool) -> Shaded {
 }
 
 @fragment
-fn fs_main(in: VertexOutput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+fn fs_main(in: FragmentInput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
     let s = shade(in, front_facing);
     let color = apply_fog(s.diffuse + s.specular, in.world_position);
     return vec4(color + fogged_emission(mat_settings.emissive.rgb, in.world_position), s.alpha);
 }
 
 @fragment
-fn fs_mask(in: VertexOutput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+fn fs_mask(in: FragmentInput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
     let s = shade(in, front_facing);
     if s.alpha < mat_settings.alpha_cutoff {
         discard;
@@ -174,7 +189,7 @@ fn fs_mask(in: VertexOutput, @builtin(front_facing) front_facing: bool) -> @loca
 // full strength, so a flashlight glint on a mostly clear puddle stays bright.
 // Emission is light given off by the surface, so it isn't scaled either.
 @fragment
-fn fs_blend(in: VertexOutput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+fn fs_blend(in: FragmentInput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
     let s = shade(in, front_facing);
     let premultiplied = s.diffuse * s.alpha + s.specular;
     // Fog in premultiplied space is mix(FOG_COLOR * alpha, color, visibility).
@@ -183,4 +198,61 @@ fn fs_blend(in: VertexOutput, @builtin(front_facing) front_facing: bool) -> @loc
     let fog = apply_fog(vec3(0.0), in.world_position);
     let color = apply_fog(premultiplied, in.world_position) - fog * (1.0 - s.alpha);
     return vec4(color + fogged_emission(mat_settings.emissive.rgb, in.world_position), s.alpha);
+}
+
+// ---------------------------------------------------------------------------
+// Mirror surfaces (`MIRROR_` nodes): show the reflection rendered for them,
+// mixed by Fresnel. See mirror.rs.
+
+// This mirror's reflection, rendered with the same projection as the screen,
+// so a pixel's screen position is where its reflection is in the texture.
+@group(3) @binding(0)
+var t_reflection: texture_2d<f32>;
+@group(3) @binding(1)
+var s_reflection: sampler;
+
+// How far (in meters along the surface) the normal map bends the reflection:
+// wavy old glass, ripples on water.
+const MIRROR_DISTORTION: f32 = 0.05;
+
+fn screen_uv(clip: vec4<f32>) -> vec2<f32> {
+    let ndc = clip.xy / clip.w;
+    return vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+}
+
+// The material sets what kind of surface it is:
+//   mirror: metallic 1, base color = tint (white for a clean mirror)
+//   glass:  metallic 0, low alpha; reflects ~4% head on, ~100% at grazing
+//           angles, and shows what's behind it in between
+//   water:  like glass, with a darker base color and more alpha
+@fragment
+fn fs_mirror(in: FragmentInput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+    let s = shade(in, front_facing);
+    let albedo = textureSample(t_diffuse, s_diffuse, in.tex_coords) * mat_settings.base_color;
+    let n = surface_normal(in, front_facing);
+    let flat_n = select(-1.0, 1.0, front_facing) * normalize(in.world_normal);
+    let view_dir = normalize(camera.view_pos.xyz - in.world_position);
+
+    // Schlick's Fresnel: how much of the light is reflected at this angle
+    let f0 = mix(vec3(0.04), albedo.rgb, clamp(mat_settings.metallic, 0.0, 1.0));
+    let fresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(n, view_dir), 0.0), 5.0);
+
+    // The normal map shifts the lookup by where the bent normal points on screen.
+    let uv = in.clip_position.xy * camera.screen.zw;
+    let bent = camera.view_proj * vec4(in.world_position + (n - flat_n) * MIRROR_DISTORTION, 1.0);
+    let straight = camera.view_proj * vec4(in.world_position, 1.0);
+    let offset = screen_uv(bent) - screen_uv(straight);
+    // already fogged along its whole path (eye -> mirror -> object)
+    let reflection = textureSampleLevel(t_reflection, s_reflection, uv + offset, 0.0).rgb;
+
+    // Premultiplied, like fs_blend. What the surface reflects also hides
+    // what's behind it.
+    let reflect_amount = max(fresnel.r, max(fresnel.g, fresnel.b));
+    let coverage = 1.0 - (1.0 - s.alpha) * (1.0 - reflect_amount);
+    let surface = s.diffuse * s.alpha * (1.0 - fresnel) + s.specular;
+    let fog = apply_fog(vec3(0.0), in.world_position);
+    let color = apply_fog(surface, in.world_position) - fog * (1.0 - coverage)
+        + reflection * fresnel
+        + fogged_emission(mat_settings.emissive.rgb, in.world_position);
+    return vec4(color, coverage);
 }
