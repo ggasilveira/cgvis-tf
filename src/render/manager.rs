@@ -237,8 +237,8 @@ impl RenderManager {
         self.scene_render.draw_solid(&mut render_pass, assets, false);
         self.grass.draw(&mut render_pass);
         self.skybox.draw(&mut render_pass);
-        self.scene_render.draw_transparent(&mut render_pass, assets, false);
-        self.mirrors.draw(&mut render_pass, assets);
+        self.mirrors
+            .draw_with_transparent(&mut render_pass, assets, &self.scene_render);
 
         drop(render_pass);
         self.bloom.render(&mut encoder, &view);

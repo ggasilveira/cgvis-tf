@@ -95,6 +95,22 @@ impl SceneRenderer {
         self.dynamic_instances
             .draw_mode(pass, assets, &self.pipelines, AlphaMode::Blend, flip);
     }
+
+    /// Where each blended batch is, in draw order (back to front).
+    pub fn transparent_positions(&self) -> impl Iterator<Item = Vec3> + '_ {
+        self.dynamic_instances.blend_positions()
+    }
+
+    /// Blended batches `range` (indices into `transparent_positions`).
+    pub fn draw_transparent_range(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        assets: &AssetManager,
+        range: std::ops::Range<usize>,
+    ) {
+        self.dynamic_instances
+            .draw_blend_range(pass, assets, &self.pipelines, range, false);
+    }
 }
 
 // // ---------------------------------------------------------------------------
