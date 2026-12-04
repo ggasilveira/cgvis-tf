@@ -1,4 +1,5 @@
 mod door;
+mod firefly;
 mod player;
 mod slenderman;
 
@@ -17,5 +18,11 @@ pub fn setup(ctx: &mut Context) -> anyhow::Result<()> {
     ctx.spawn("player")
         .with_position(Vec3::new(0.0, 2.0, 0.0))
         .with_behaviour(Player::new());
+    ctx.spawn("firefly_creator")
+        .with_behaviour(firefly::FireflyCreator::new(
+            Vec3::new(0., 2.0, 0.0),
+            10.0,
+            5.0,
+        ));
     Ok(())
 }
