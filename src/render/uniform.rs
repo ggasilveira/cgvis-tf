@@ -129,4 +129,7 @@ pub struct MaterialUniform {
     pub roughness: f32,
     pub normal_scale: f32,
     pub alpha_cutoff: f32,
+    /// Light the surface gives off, already multiplied by its strength.
+    /// `w` is padding.
+    pub emissive: [f32; 4],
 }

@@ -10,8 +10,9 @@
 //! Shader entry points expected in the module:
 //!   vs_main     - vertex shader for static meshes
 //!   vs_skinned  - vertex shader for skinned meshes (skin vertex buffer in slot 1)
-//!   fs_main  - opaque and blend
+//!   fs_main  - opaque
 //!   fs_mask  - alpha test with `discard`
+//!   fs_blend - premultiplied alpha (specular not scaled by alpha)
 //!
 //! Written against wgpu 24/25. In other versions some field names differ
 //! (e.g. entry_point was a plain &str before 22, `cache` was added in 22).
@@ -128,7 +129,11 @@ impl MaterialPipelines {
         let (fragment_entry, blend, depth_write) = match mode {
             AlphaMode::Opaque => ("fs_main", None, true),
             AlphaMode::Mask => ("fs_mask", None, true),
-            AlphaMode::Blend => ("fs_main", Some(wgpu::BlendState::ALPHA_BLENDING), false),
+            AlphaMode::Blend => (
+                "fs_blend",
+                Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                false,
+            ),
         };
 
         let label = format!(
