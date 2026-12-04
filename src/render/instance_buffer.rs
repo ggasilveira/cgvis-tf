@@ -33,18 +33,21 @@ pub struct InstanceData {
     pub normal: [[f32; 4]; 3],
     /// Skinned meshes: where this instance's joint matrices start.
     pub joint_offset: u32,
+    /// `Visibility::mask`: the views that draw this instance.
+    pub visibility: u32,
     // WGSL rounds the struct size up to its 16-byte alignment
-    _pad: [u32; 3],
+    _pad: [u32; 2],
 }
 impl InstanceData {
-    pub fn new(world: Mat4, joint_offset: u32) -> Self {
+    pub fn new(world: Mat4, joint_offset: u32, visibility: u32) -> Self {
         let n = Mat3::from_mat4(world).inverse().transpose();
         let c = |v: glam::Vec3| [v.x, v.y, v.z, 0.0];
         Self {
             model: world.to_cols_array_2d(),
             normal: [c(n.x_axis), c(n.y_axis), c(n.z_axis)],
             joint_offset,
-            _pad: [0; 3],
+            visibility,
+            _pad: [0; 2],
         }
     }
 }
@@ -116,6 +119,7 @@ pub struct DrawItem {
     mesh: MeshId,
     world: Mat4,
     joint_offset: u32,
+    visibility: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -233,7 +237,11 @@ impl InstanceBuffer {
         let mut next_mode = 0;
 
         for (index, item) in self.draw_items.iter().enumerate() {
-            data.push(InstanceData::new(item.world, item.joint_offset));
+            data.push(InstanceData::new(
+                item.world,
+                item.joint_offset,
+                item.visibility,
+            ));
             let mode = item.key.alpha_mode() as usize;
             // we're creating a new batch if anything needs to be changed in the pipeline
             // Blend keys hold a distance instead of the material and mesh, so
@@ -370,6 +378,7 @@ impl InstanceBuffer {
                         mesh,
                         world,
                         joint_offset,
+                        visibility: instance.visibility.mask(),
                     });
                 }
             }

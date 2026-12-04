@@ -25,8 +25,8 @@ use glam::{Mat3, Mat4, Vec3};
 use super::asset_id::MeshId;
 use super::asset_manager::AssetManager;
 use super::bindgroup::{
-    GlobalBindGroup, GlobalBindGroupLayout, InstanceBufferBindGroup,
-    InstanceBufferBindGroupLayout, MaterialBindGroupLayout,
+    GlobalBindGroup, GlobalBindGroupLayout, InstanceBufferBindGroup, InstanceBufferBindGroupLayout,
+    MaterialBindGroupLayout,
 };
 use super::bloom::Bloom;
 use super::buffer::Buffer;
@@ -35,7 +35,7 @@ use super::context::RenderContext;
 use super::instance_buffer::InstanceData;
 use super::model::NodeKind;
 use super::pipeline::MaterialPipelines;
-use super::scene::Scene;
+use super::scene::{Scene, VIEW_MAIN, VIEW_REFLECTION, Visibility};
 use super::scene_renderer::SceneRenderer;
 use super::skybox::Skybox;
 use super::uniform::{CameraUniform, LightsUniform};
@@ -47,7 +47,7 @@ const MAX_SLOTS: usize = 2;
 /// Mirror surfaces drawn per frame, with or without a reflection.
 const MAX_DRAWN: usize = 64;
 /// Mirrors farther than this (from their nearest edge) get no reflection.
-const MAX_DISTANCE: f32 = 40.0;
+const MAX_DISTANCE: f32 = 10.0;
 /// Geometry this close in front of the plane is also clipped, so the wall a
 /// mirror hangs on (coplanar with it) isn't drawn over the reflection. Keep
 /// mirror meshes at least this far in front of their wall.
@@ -176,7 +176,8 @@ impl Mirrors {
 
         // new textures start zeroed: black
         let black = Self::texture(device, "no reflection", 1, 1, Bloom::HDR_FORMAT);
-        let no_reflection = Self::reflection_bind_group(device, &reflection_layout, &sampler, &black);
+        let no_reflection =
+            Self::reflection_bind_group(device, &reflection_layout, &sampler, &black);
 
         let instances = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("mirror instances"),
@@ -277,7 +278,8 @@ impl Mirrors {
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             })
             .create_view(&wgpu::TextureViewDescriptor::default())
@@ -328,6 +330,9 @@ impl Mirrors {
         let forward = camera.forward();
         let mut candidates = Vec::new();
         for instance in scene.instances.values() {
+            if instance.visibility.mask() & VIEW_MAIN == 0 {
+                continue;
+            }
             let model = assets.get_model(instance.model);
             for &node_index in &model.mirrors {
                 let NodeKind::Mirror {
@@ -390,13 +395,14 @@ impl Mirrors {
                     reflect.transform_point3(eye),
                     projection * view * reflect,
                     clip,
+                    VIEW_REFLECTION,
                     width,
                     height,
                 );
                 self.slots[slot].camera.update(&context.queue, &uniform);
                 slot
             });
-            data.push(InstanceData::new(c.world, 0));
+            data.push(InstanceData::new(c.world, 0, Visibility::All.mask()));
             self.drawn.push(Drawn {
                 meshes: c.meshes,
                 slot,
@@ -507,9 +513,15 @@ mod tests {
     fn reflection_mirrors_across_the_plane() {
         // the plane y = 2
         let r = reflection(Vec3::Y, -2.0);
-        assert!(r.transform_point3(Vec3::new(1.0, 5.0, 3.0)).abs_diff_eq(Vec3::new(1.0, -1.0, 3.0), 1e-6));
+        assert!(
+            r.transform_point3(Vec3::new(1.0, 5.0, 3.0))
+                .abs_diff_eq(Vec3::new(1.0, -1.0, 3.0), 1e-6)
+        );
         // points on the plane stay put; reflecting twice is the identity
-        assert!(r.transform_point3(Vec3::new(4.0, 2.0, -1.0)).abs_diff_eq(Vec3::new(4.0, 2.0, -1.0), 1e-6));
+        assert!(
+            r.transform_point3(Vec3::new(4.0, 2.0, -1.0))
+                .abs_diff_eq(Vec3::new(4.0, 2.0, -1.0), 1e-6)
+        );
         assert!((r * r).abs_diff_eq(Mat4::IDENTITY, 1e-6));
         assert!(r.determinant() < 0.0);
 
@@ -523,4 +535,3 @@ mod tests {
         assert!((p - q).normalize().abs_diff_eq(n, 1e-5));
     }
 }
-

@@ -1,4 +1,5 @@
 use crate::render::camera::Camera;
+use crate::render::scene::VIEW_MAIN;
 use crate::render::light::{DirectionalLight, Light, PointLight, SpotLight};
 
 #[repr(C)]
@@ -13,6 +14,9 @@ pub struct CameraUniform {
     clip_plane: [f32; 4],
     /// Screen size in pixels: (width, height, 1 / width, 1 / height).
     screen: [f32; 4],
+    /// x: which kind of view renders with this camera (`scene::VIEW_MAIN` or
+    /// `VIEW_REFLECTION`); instances not visible in it are skipped.
+    view: [u32; 4],
 }
 impl CameraUniform {
     /// A plane that clips nothing.
@@ -24,15 +28,17 @@ impl CameraUniform {
             inv_view_proj: glam::Mat4::IDENTITY.to_cols_array_2d(),
             clip_plane: Self::NO_CLIP.to_array(),
             screen: [1.0; 4],
+            view: [VIEW_MAIN, 0, 0, 0],
         }
     }
     pub fn from_camera(cam: &Camera, width: u32, height: u32) -> Self {
-        Self::from_view(cam.eye, cam.build_matrix(), Self::NO_CLIP, width, height)
+        Self::from_view(cam.eye, cam.build_matrix(), Self::NO_CLIP, VIEW_MAIN, width, height)
     }
     pub fn from_view(
         eye: glam::Vec3,
         view_proj: glam::Mat4,
         clip_plane: glam::Vec4,
+        view_kind: u32,
         width: u32,
         height: u32,
     ) -> Self {
@@ -43,6 +49,7 @@ impl CameraUniform {
             inv_view_proj: view_proj.inverse().to_cols_array_2d(),
             clip_plane: clip_plane.to_array(),
             screen: [w, h, 1.0 / w, 1.0 / h],
+            view: [view_kind, 0, 0, 0],
         }
     }
 }

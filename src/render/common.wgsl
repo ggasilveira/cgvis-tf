@@ -8,6 +8,8 @@ struct Camera {
     clip_plane: vec4<f32>,
     // (width, height, 1 / width, 1 / height) in pixels
     screen: vec4<f32>,
+    // x: the kind of view (1 = main, 2 = reflection), see InstanceData.visibility
+    view: vec4<u32>,
 }
 
 @group(0) @binding(0)
