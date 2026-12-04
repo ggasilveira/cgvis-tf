@@ -4,7 +4,11 @@ use crate::render::model::Model;
 use glam::prelude::*;
 use slotmap::{SlotMap, new_key_type};
 
-new_key_type! { pub struct InstanceKey; }
+new_key_type! {
+    pub struct InstanceKey;
+    /// A light added from code (`Context::add_light`).
+    pub struct LightId;
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mobility {
@@ -83,7 +87,9 @@ pub struct Instance {
 
 pub struct Scene {
     pub instances: SlotMap<InstanceKey, Instance>,
-    pub lights: Vec<Light>,
+    /// Lights added from code. Lights from models (`Model::lights`) aren't
+    /// here: they follow their instance (see `collect_lights`).
+    pub lights: SlotMap<LightId, Light>,
     pub spawn_point: Vec3,
     dynamic_dirty: bool, // set when a dynamic instance changes
 }
@@ -91,10 +97,29 @@ impl Scene {
     pub fn new() -> Self {
         Self {
             instances: SlotMap::with_key(),
-            lights: Vec::new(),
+            lights: SlotMap::with_key(),
             spawn_point: Vec3::ZERO,
             dynamic_dirty: true,
         }
+    }
+}
+
+impl Scene {
+    /// Every light this frame, in world space: code lights, then each
+    /// instance's light nodes placed by its (possibly posed) transform.
+    pub fn collect_lights(&self, assets: &crate::render::asset_manager::AssetManager) -> Vec<Light> {
+        let mut out: Vec<Light> = self.lights.values().cloned().collect();
+        for instance in self.instances.values() {
+            let model = assets.get_model(instance.model);
+            for (node, light) in &model.lights {
+                let model_space = match &instance.pose {
+                    Some(pose) => pose.model_space[*node],
+                    None => model.nodes[*node].model_space,
+                };
+                out.push(light.transformed(instance.transform * model_space));
+            }
+        }
+        out
     }
 }
 

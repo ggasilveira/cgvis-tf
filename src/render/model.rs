@@ -1,6 +1,7 @@
 use super::asset_id::{MaterialId, MeshId};
 use super::buffer::Buffer;
 use super::vertex::*;
+use super::light::Light;
 use glam::{Mat4, Vec3};
 
 pub struct Mesh {
@@ -23,6 +24,9 @@ pub struct Model {
     pub skins: Vec<Skin>,
     /// Indices of the `NodeKind::Mirror` nodes.
     pub mirrors: Vec<usize>,
+    /// Lights from the file (KHR_lights_punctual): the node each is on, and
+    /// the light in that node's space (at the origin, facing -Z).
+    pub lights: Vec<(usize, Light)>,
 }
 impl Model {
     pub fn node_index(&self, name: &str) -> Option<usize> {

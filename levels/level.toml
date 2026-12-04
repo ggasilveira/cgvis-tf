@@ -109,6 +109,12 @@ rotation = [0.0, 0.0, 0.0, 1.0]  # x, y, z, w
 scale = [1.0, 1.0, 1.0]
 
 [[instance]]
+prefab = "lamp"
+position = [27.4958, 6.1388, -11.1142]
+rotation = [0.0, 0.0, 0.0, 1.0]  # x, y, z, w
+scale = [1.0, 1.0, 1.0]
+
+[[instance]]
 prefab = "oil_tank"
 position = [-65.0, 0.0745, -15.0]
 rotation = [0.0, 0.0, 0.0, 1.0]  # x, y, z, w
