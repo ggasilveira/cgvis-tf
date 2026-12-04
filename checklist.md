@@ -127,7 +127,7 @@ movimentação do jogador etc.
 
 DONE:
 O jogador poderá abrir e fechar portas.
-TODO:
+DONE:
 objetos como janelas e poças mostrarão o reflexo do mapa/jogador/camera.
 
 ## Limitações esperadas
