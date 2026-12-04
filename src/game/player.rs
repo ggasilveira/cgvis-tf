@@ -1,4 +1,45 @@
+use std::f32::consts::PI;
+
 use crate::engine::prelude::*;
+
+pub struct PlayerMirror {
+    walk_dir: Vec3,
+    t: f32,
+}
+impl Behaviour for PlayerMirror {
+    fn start(&mut self, ctx: &mut Context) {
+        ctx.transform_mut().scale.y = -1.0;
+    }
+    fn update(&mut self, ctx: &mut Context) {
+        let p_id = ctx.find("player").unwrap();
+        let player = ctx.object(p_id).unwrap();
+        let pt = player.transform;
+        let pb: &Player = ctx.get_behaviour(p_id).unwrap();
+        let yaw = pb.yaw;
+        let pitch = pb.pitch;
+
+        let t = ctx.transform_mut();
+        t.position = pt.position;
+        t.position.y = 0.;
+        t.rotation = Quat::from_rotation_y(yaw);
+
+        let s = (self.t * 2.0 * PI).sin();
+        let id = ctx.this();
+
+        ctx.set_bone_rotation(id, "CC_Base_Waist_033", Quat::from_rotation_x(pitch))
+            .unwrap();
+
+        ctx.set_bone_rotation(id, "CC_Base_L_Thigh_04", Quat::from_rotation_x(0.5 * s))
+            .unwrap();
+        ctx.set_bone_rotation(id, "CC_Base_R_Thigh_018", Quat::from_rotation_x(-0.5 * s))
+            .unwrap();
+        if self.walk_dir.length_squared() < 0.01 {
+            self.t = 0.;
+        } else {
+            self.t += ctx.time().delta;
+        }
+    }
+}
 
 pub struct Player {
     pitch: f32,
@@ -33,7 +74,14 @@ impl Behaviour for Player {
             intensity: 4.0,
             inner_angle: 20f32.to_radians(),
             outer_angle: 30f32.to_radians(),
-        }))
+        }));
+        ctx.spawn("player_mirror")
+            .with_behaviour(PlayerMirror {
+                walk_dir: Vec3::ZERO,
+                t: 0.,
+            })
+            .with_model("models/man.glb", Mobility::Dynamic)
+            .unwrap();
     }
     fn update(&mut self, ctx: &mut Context) {
         let input = ctx.input();
@@ -52,13 +100,21 @@ impl Behaviour for Player {
         let dir = forward * axis(KeyCode::KeyW, KeyCode::KeyS)
             + right * axis(KeyCode::KeyD, KeyCode::KeyA)
             + Vec3::Y * axis(KeyCode::Space, KeyCode::ControlLeft);
+
+        let dir = dir.normalize_or_zero();
+
         let speed = if input.is_key_down(KeyCode::ShiftLeft) {
             self.speed * 1.5
         } else {
             self.speed
         };
 
-        let mut position = ctx.transform().position + dir.normalize_or_zero() * speed * delta;
+        let mirror: &mut PlayerMirror = ctx
+            .get_behaviour_mut(ctx.find("player_mirror").unwrap())
+            .unwrap();
+        mirror.walk_dir = dir;
+
+        let mut position = ctx.transform().position + dir * speed * delta;
         let center = ctx.resolve_circle(Circle {
             center: Vec2::new(position.x, position.z),
             radius: self.radius,

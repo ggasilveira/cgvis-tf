@@ -236,8 +236,11 @@ impl InstanceBuffer {
             data.push(InstanceData::new(item.world, item.joint_offset));
             let mode = item.key.alpha_mode() as usize;
             // we're creating a new batch if anything needs to be changed in the pipeline
+            // Blend keys hold a distance instead of the material and mesh, so
+            // different meshes at the same distance can share a key: compare
+            // them too.
             let new_batch = match self.batches.last() {
-                Some(b) => b.key != item.key,
+                Some(b) => b.key != item.key || b.mesh != item.mesh || b.material != item.material,
                 None => true,
             };
             if new_batch {

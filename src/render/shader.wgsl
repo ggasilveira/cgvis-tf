@@ -33,6 +33,8 @@ struct MaterialUniform {
     roughness: f32,
     normal_scale: f32,
     alpha_cutoff: f32,
+    // rgb: emitted light, strength included; w: padding
+    emissive: vec4<f32>,
 }
 
 @group(1) @binding(0)
@@ -111,8 +113,17 @@ fn surface_normal(in: VertexOutput, front_facing: bool) -> vec3<f32> {
     return select(-n, n, front_facing);
 }
 
-// Blinn-Phong driven by the glTF metallic/roughness parameters.
-fn shade(in: VertexOutput, front_facing: bool) -> vec4<f32> {
+// Lit surface color, split so blend can treat the parts differently.
+struct Shaded {
+    // ambient + diffuse: light scattered by the surface material
+    diffuse: vec3<f32>,
+    // light mirrored off the surface itself
+    specular: vec3<f32>,
+    alpha: f32,
+}
+
+// Blinn-Phong driven by the glTF metallic/roughness parameters. No fog.
+fn shade(in: VertexOutput, front_facing: bool) -> Shaded {
     let albedo = textureSample(t_diffuse, s_diffuse, in.tex_coords) * mat_settings.base_color;
     let n = surface_normal(in, front_facing);
     let view_dir = normalize(camera.view_pos.xyz - in.world_position);
@@ -126,27 +137,50 @@ fn shade(in: VertexOutput, front_facing: bool) -> vec4<f32> {
     let shininess = 2.0 / (roughness * roughness * roughness * roughness) - 2.0;
     let specular_norm = (shininess + 8.0) / 8.0;
 
-    var color = AMBIENT * albedo.rgb;
+    var diffuse = AMBIENT * albedo.rgb;
+    var specular = vec3(0.0);
     for(var i = 0u; i < min(lights.size, LIGHTS_MAX); i++) {
         let light = sample_light(lights.lights[i], in.world_position);
         let n_dot_l = max(dot(n, light.dir), 0.0);
         let half_dir = normalize(view_dir + light.dir);
-        let specular = specular_color * specular_norm * pow(max(dot(n, half_dir), 0.0), shininess);
-        color += (diffuse_color + specular) * light.radiance * n_dot_l;
+        diffuse += diffuse_color * light.radiance * n_dot_l;
+        specular += specular_color * specular_norm * pow(max(dot(n, half_dir), 0.0), shininess)
+            * light.radiance * n_dot_l;
     }
-    return vec4<f32>(apply_fog(color, in.world_position), albedo.a);
+    return Shaded(diffuse, specular, albedo.a);
 }
 
 @fragment
 fn fs_main(in: VertexOutput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
-    return shade(in, front_facing);
+    let s = shade(in, front_facing);
+    let color = apply_fog(s.diffuse + s.specular, in.world_position);
+    return vec4(color + fogged_emission(mat_settings.emissive.rgb, in.world_position), s.alpha);
 }
 
 @fragment
 fn fs_mask(in: VertexOutput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
-    let color = shade(in, front_facing);
-    if color.a < mat_settings.alpha_cutoff {
+    let s = shade(in, front_facing);
+    if s.alpha < mat_settings.alpha_cutoff {
         discard;
     }
-    return vec4<f32>(color.rgb, 1.0);
+    let color = apply_fog(s.diffuse + s.specular, in.world_position);
+    return vec4(color + fogged_emission(mat_settings.emissive.rgb, in.world_position), 1.0);
+}
+
+// Transparent surfaces, drawn with premultiplied alpha blending
+// (src + dst * (1 - alpha)). Alpha is how much of the surface's own material
+// covers what's behind it, so it scales the diffuse part only. The specular
+// highlight is reflected off the surface itself (water, glass) and is added at
+// full strength, so a flashlight glint on a mostly clear puddle stays bright.
+// Emission is light given off by the surface, so it isn't scaled either.
+@fragment
+fn fs_blend(in: VertexOutput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+    let s = shade(in, front_facing);
+    let premultiplied = s.diffuse * s.alpha + s.specular;
+    // Fog in premultiplied space is mix(FOG_COLOR * alpha, color, visibility).
+    // apply_fog(vec3(0)) is FOG_COLOR * (1 - visibility), so subtracting the
+    // uncovered share of it gives exactly that.
+    let fog = apply_fog(vec3(0.0), in.world_position);
+    let color = apply_fog(premultiplied, in.world_position) - fog * (1.0 - s.alpha);
+    return vec4(color + fogged_emission(mat_settings.emissive.rgb, in.world_position), s.alpha);
 }

@@ -113,7 +113,11 @@ fn moon(dir: vec3<f32>) -> vec4<f32> {
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // un-project the pixel onto the far plane to get its view direction
     let far = camera.inv_view_proj * vec4(in.ndc, 1.0, 1.0);
-    let dir = normalize(far.xyz / far.w - camera.view_pos.xyz);
+    let view_dir = normalize(far.xyz / far.w - camera.view_pos.xyz);
+    // Below the horizon, show the sky mirrored across it (seen through holes
+    // in the ground, e.g. under water): the gradient, stars, moon and fog are
+    // all symmetric about the horizon.
+    let dir = vec3(view_dir.x, abs(view_dir.y), view_dir.z);
     let m = moon(dir);
     let color = sky_color(dir) + stars(dir) * (1.0 - m.a) + m.rgb;
     return vec4(apply_sky_fog(color, dir), 1.0);
