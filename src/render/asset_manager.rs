@@ -316,6 +316,13 @@ impl AssetManager {
                 roughness: pbr.roughness_factor(),
                 alpha_cutoff,
                 normal_scale,
+                emissive: {
+                    // Blender exports strengths above 1 with
+                    // KHR_materials_emissive_strength.
+                    let strength = material.emissive_strength().unwrap_or(1.0);
+                    let [r, g, b] = material.emissive_factor();
+                    [r * strength, g * strength, b * strength, 0.0]
+                },
             };
             let mat = Material::new(
                 ctx,

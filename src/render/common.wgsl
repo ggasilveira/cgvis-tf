@@ -88,10 +88,24 @@ fn sky_color(dir: vec3<f32>) -> vec3<f32> {
 // Fades a lit surface into darkness with distance, which also hides the far
 // plane cutoff (distant geometry is a black silhouette against the sky).
 fn apply_fog(color: vec3<f32>, world_position: vec3<f32>) -> vec3<f32> {
+    return mix(FOG_COLOR, color, fog_visibility(world_position));
+}
+
+// How much of a surface at `world_position` shows through the fog, 0 to 1.
+fn fog_visibility(world_position: vec3<f32>) -> f32 {
     let to_surface = world_position - camera.view_pos.xyz;
     let d = length(to_surface) * FOG_DENSITY;
-    let visibility = exp(-d * d);
-    return mix(FOG_COLOR, color, visibility);
+    return exp(-d * d);
+}
+
+// Emissive surfaces cut through the fog further than lit ones: their
+// visibility is raised to this power (1 = fogged like everything else,
+// 0 = no fog), so a lit window still shows from far away.
+const EMISSIVE_FOG: f32 = 0.3;
+
+// Emitted light reaching the camera from `world_position`. Added after fog.
+fn fogged_emission(emissive: vec3<f32>, world_position: vec3<f32>) -> vec3<f32> {
+    return emissive * pow(fog_visibility(world_position), EMISSIVE_FOG);
 }
 
 // The fog is a ground layer this many meters thick: it swallows the sky at the

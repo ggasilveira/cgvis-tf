@@ -29,6 +29,7 @@ impl Material {
         roughness: 1.,
         normal_scale: 1.,
         alpha_cutoff: 0.,
+        emissive: [0.; 4],
     };
     pub fn new(
         ctx: &RenderContext,
