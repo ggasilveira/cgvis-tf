@@ -21,6 +21,8 @@ use serde::Deserialize;
 // height = 8.0
 // offset = [0.0, 4.0, 0.0]
 //
+// visibility = "reflections"    # all (default) | main | reflections
+//
 // [interact]
 // kind = "door"
 // open_angle = 90.0
@@ -45,6 +47,20 @@ pub struct PrefabDef {
 
     #[serde(default)]
     pub interact: Option<Interact>,
+
+    /// `visibility = "reflections"`: only seen in mirrors; `"main"`: hidden
+    /// in them.
+    #[serde(default)]
+    pub visibility: Visibility,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Visibility {
+    #[default]
+    All,
+    Main,
+    Reflections,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]

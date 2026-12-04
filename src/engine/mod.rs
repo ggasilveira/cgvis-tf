@@ -25,7 +25,7 @@ pub mod prelude {
     pub use crate::phys::hitbox::{Circle, Hitbox, Rect};
     pub use crate::render::camera::Camera;
     pub use crate::render::light::{DirectionalLight, Light, PointLight, SpotLight};
-    pub use crate::render::scene::Mobility;
+    pub use crate::render::scene::{Mobility, Visibility};
     pub use glam::{Mat3, Mat4, Quat, Vec2, Vec3};
     pub use winit::event::MouseButton;
     pub use winit::keyboard::KeyCode;

@@ -12,6 +12,31 @@ pub enum Mobility {
     Dynamic, // doors, physics props, anything that moves or is spawned
 }
 
+/// Bits of `Visibility::mask` and of the camera's view kind: which views
+/// draw an instance.
+pub const VIEW_MAIN: u32 = 1 << 0;
+pub const VIEW_REFLECTION: u32 = 1 << 1;
+
+/// Which views draw an instance.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Visibility {
+    #[default]
+    All,
+    /// Hidden in mirror reflections.
+    MainViewOnly,
+    /// Only seen in mirror reflections, e.g. the first-person player's body.
+    ReflectionsOnly,
+}
+impl Visibility {
+    pub fn mask(self) -> u32 {
+        match self {
+            Visibility::All => VIEW_MAIN | VIEW_REFLECTION,
+            Visibility::MainViewOnly => VIEW_MAIN,
+            Visibility::ReflectionsOnly => VIEW_REFLECTION,
+        }
+    }
+}
+
 /// Per-instance bone transforms, for posing a model's nodes from code.
 pub struct Pose {
     /// Local transform of each model node (relative to its parent).
@@ -53,6 +78,7 @@ pub struct Instance {
     /// Posed bones; None means the model's rest pose. A posed instance is
     /// always drawn from the dynamic instance buffer.
     pub pose: Option<Pose>,
+    pub visibility: Visibility,
 }
 
 pub struct Scene {
