@@ -47,7 +47,7 @@ const MAX_SLOTS: usize = 2;
 /// Mirror surfaces drawn per frame, with or without a reflection.
 const MAX_DRAWN: usize = 64;
 /// Mirrors farther than this (from their nearest edge) get no reflection.
-const MAX_DISTANCE: f32 = 10.0;
+const MAX_DISTANCE: f32 = 20.0;
 /// Geometry this close in front of the plane is also clipped, so the wall a
 /// mirror hangs on (coplanar with it) isn't drawn over the reflection. Keep
 /// mirror meshes at least this far in front of their wall.

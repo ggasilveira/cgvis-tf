@@ -2,6 +2,7 @@ use super::asset_id::*;
 use super::bindgroup::MaterialBindGroupLayout;
 use super::buffer::Buffer;
 use super::context::RenderContext;
+use super::light::{DirectionalLight, Light, PointLight, SpotLight};
 use super::material::{AlphaMode, Material};
 use super::model::{Mesh, Model, Node, NodeKind, Skin};
 use super::texture::{CreateTextureArgs, Texture};
@@ -359,6 +360,7 @@ impl AssetManager {
             roots: Vec::new(),
             skins: Vec::new(),
             mirrors: Vec::new(),
+            lights: Vec::new(),
         };
         // Our node order differs from the file's: skins refer to file indices.
         let mut node_map = HashMap::new();
@@ -395,6 +397,11 @@ impl AssetManager {
                 inverse_bind,
             });
         }
+        for node in document.nodes() {
+            if let (Some(light), Some(&index)) = (node.light(), node_map.get(&node.index())) {
+                model.lights.push((index, convert_light(&light)));
+            }
+        }
         model.mirrors = (model.nodes.iter().enumerate())
             .filter(|(_, n)| matches!(n.kind, NodeKind::Mirror { .. }))
             .map(|(i, _)| i)
@@ -430,6 +437,43 @@ fn mirror_plane<'m>(meshes: impl Iterator<Item = &'m Mesh> + Clone) -> Option<(V
         .map(|p| p.distance(center))
         .fold(0.0, f32::max);
     Some((normal, center, radius))
+}
+
+/// Multiplies the intensity of lights from files. With Blender's exporter
+/// set to "Lighting Mode: Unitless", 1.0 makes the file's numbers engine
+/// intensities (the flashlight is 4).
+const LIGHT_INTENSITY_SCALE: f32 = 1.0;
+
+/// A glTF light, in its node's space: at the origin, facing -Z.
+fn convert_light(light: &gltf::khr_lights_punctual::Light) -> Light {
+    use gltf::khr_lights_punctual::Kind;
+    let color = Vec3::from_array(light.color());
+    let intensity = light.intensity() * LIGHT_INTENSITY_SCALE;
+    match light.kind() {
+        Kind::Directional => Light::Directional(DirectionalLight {
+            direction: Vec3::NEG_Z,
+            color,
+            intensity,
+        }),
+        Kind::Point => Light::Point(PointLight {
+            position: Vec3::ZERO,
+            color,
+            intensity,
+            range: light.range(),
+        }),
+        Kind::Spot {
+            inner_cone_angle,
+            outer_cone_angle,
+        } => Light::Spot(SpotLight {
+            position: Vec3::ZERO,
+            direction: Vec3::NEG_Z,
+            color,
+            intensity,
+            inner_angle: inner_cone_angle,
+            outer_angle: outer_cone_angle,
+            range: light.range(),
+        }),
+    }
 }
 
 fn normalize_weights(weights: [f32; 4]) -> [f32; 4] {

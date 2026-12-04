@@ -144,8 +144,9 @@ impl RenderManager {
                 &CameraUniform::from_camera(camera, context.config.width, context.config.height),
             );
     }
-    pub fn update_lights(&mut self, context: &RenderContext, lights: &[Light]) {
-        self.lights_uniform.update(lights);
+    /// Uploads the lights that matter most around `camera` (at most 16).
+    pub fn update_lights(&mut self, context: &RenderContext, lights: &[Light], camera: Vec3) {
+        self.lights_uniform.update(lights, camera);
         self.lights_buffer
             .update(&context.queue, &self.lights_uniform);
     }
