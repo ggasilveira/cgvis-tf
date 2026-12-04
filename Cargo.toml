@@ -13,6 +13,7 @@ gltf = { version = "1.4.1", features = ["import", "KHR_materials_emissive_streng
 image = { version = "0.25.10", features = ["png", "jpeg"] }
 log = "0.4.34"
 pollster = "1.0.1"
+rand = "0.10.4"
 serde = { version = "1.0.229", features = ["derive"] }
 slotmap = "1.1.1"
 toml = "1.2.1"
