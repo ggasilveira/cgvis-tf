@@ -114,7 +114,7 @@ O jogador possui uma lanterna que pode iluminar os objetos do mapa.
 
 Todos os objetos do mapa possuem texturas.
 
-### Movimentação com curva Bézier cúbica: TODO
+### Movimentação com curva Bézier cúbica: DONE
 
 Faremos vagalumes no jogo que se movimentarão utilizando curvas Bézier cúbicas.
 
