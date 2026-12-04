@@ -141,7 +141,7 @@ impl Behaviour for Player {
         let transform = ctx.transform_mut();
         transform.position = position;
         transform.rotation = Quat::from_rotation_y(self.yaw);
-        let light_offset = transform.rotation * Vec3::new(-0.5, -1.0, 0.0);
+        let light_offset = transform.rotation * Vec3::new(-0.2, -0.5, 0.0);
 
         let look = self.look_direction();
         let camera = ctx.camera_mut();

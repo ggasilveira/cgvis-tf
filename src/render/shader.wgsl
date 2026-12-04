@@ -65,7 +65,11 @@ fn transform_vertex(v: VertexInput, inst: InstanceData, skin: mat4x4<f32>) -> Ve
     let world_position = inst.model * skin * vec4<f32>(v.position, 1.0);
     // Normals use the skin's rotation part. Exact as long as bones don't
     // scale non-uniformly; the fragment shader normalizes away uniform scale.
-    let skin3 = mat3x3<f32>(skin[0].xyz, skin[1].xyz, skin[2].xyz);
+    let skin3 = mat3x3<f32>(
+            skin[0].xyz,
+            skin[1].xyz,
+            skin[2].xyz,
+        );
 
     // Lighting happens in world space in the fragment shader, so every light
     // can be evaluated there (a tangent-space light only fits one light).
@@ -84,11 +88,11 @@ fn transform_vertex(v: VertexInput, inst: InstanceData, skin: mat4x4<f32>) -> Ve
 }
 
 const IDENTITY: mat4x4<f32> = mat4x4<f32>(
-    vec4(1.0, 0.0, 0.0, 0.0),
-    vec4(0.0, 1.0, 0.0, 0.0),
-    vec4(0.0, 0.0, 1.0, 0.0),
-    vec4(0.0, 0.0, 0.0, 1.0),
-);
+        vec4(1.0, 0.0, 0.0, 0.0),
+        vec4(0.0, 1.0, 0.0, 0.0),
+        vec4(0.0, 0.0, 1.0, 0.0),
+        vec4(0.0, 0.0, 0.0, 1.0),
+    );
 
 @vertex
 fn vs_main(v: VertexInput, @builtin(instance_index) i: u32) -> VertexOutput {
@@ -100,10 +104,9 @@ fn vs_skinned(v: VertexInput, s: SkinInput, @builtin(instance_index) i: u32) -> 
     let inst = instances[i];
     let o = inst.joint_offset;
     // weights add up to 1, so the blend is still an affine transform
-    let skin = joints[o + s.joints.x] * s.weights.x
-        + joints[o + s.joints.y] * s.weights.y
-        + joints[o + s.joints.z] * s.weights.z
-        + joints[o + s.joints.w] * s.weights.w;
+    let skin =
+        joints[o + s.joints.x] * s.weights.x + joints[o + s.joints.y] * s.weights.y
+        + joints[o + s.joints.z] * s.weights.z + joints[o + s.joints.w] * s.weights.w;
     return transform_vertex(v, inst, skin);
 }
 
@@ -118,7 +121,7 @@ var s_normal: sampler;
 @group(2) @binding(4)
 var<uniform> mat_settings: MaterialUniform;
 
-const AMBIENT: vec3<f32> = vec3(0.0);
+const AMBIENT: vec3<f32> = vec3(0.002);
 
 // World-space normal from the vertex frame and the normal map.
 fn surface_normal(in: FragmentInput, front_facing: bool) -> vec3<f32> {
@@ -195,7 +198,10 @@ fn fs_mask(in: FragmentInput, @builtin(front_facing) front_facing: bool) -> @loc
 // full strength, so a flashlight glint on a mostly clear puddle stays bright.
 // Emission is light given off by the surface, so it isn't scaled either.
 @fragment
-fn fs_blend(in: FragmentInput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+fn fs_blend(
+    in: FragmentInput,
+    @builtin(front_facing) front_facing: bool,
+) -> @location(0) vec4<f32> {
     let s = shade(in, front_facing);
     let premultiplied = s.diffuse * s.alpha + s.specular;
     // Fog in premultiplied space is mix(FOG_COLOR * alpha, color, visibility).
@@ -232,7 +238,10 @@ fn screen_uv(clip: vec4<f32>) -> vec2<f32> {
 //           angles, and shows what's behind it in between
 //   water:  like glass, with a darker base color and more alpha
 @fragment
-fn fs_mirror(in: FragmentInput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+fn fs_mirror(
+    in: FragmentInput,
+    @builtin(front_facing) front_facing: bool,
+) -> @location(0) vec4<f32> {
     let s = shade(in, front_facing);
     let albedo = textureSample(t_diffuse, s_diffuse, in.tex_coords) * mat_settings.base_color;
     let n = surface_normal(in, front_facing);
@@ -257,8 +266,8 @@ fn fs_mirror(in: FragmentInput, @builtin(front_facing) front_facing: bool) -> @l
     let coverage = 1.0 - (1.0 - s.alpha) * (1.0 - reflect_amount);
     let surface = s.diffuse * s.alpha * (1.0 - fresnel) + s.specular;
     let fog = apply_fog(vec3(0.0), in.world_position);
-    let color = apply_fog(surface, in.world_position) - fog * (1.0 - coverage)
-        + reflection * fresnel
+    let color =
+        apply_fog(surface, in.world_position) - fog * (1.0 - coverage) + reflection * fresnel
         + fogged_emission(mat_settings.emissive.rgb, in.world_position);
     return vec4(color, coverage);
 }
