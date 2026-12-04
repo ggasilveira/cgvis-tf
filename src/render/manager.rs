@@ -3,6 +3,8 @@ use glam::Vec3;
 use super::pipeline::MaterialPipelines;
 use super::vertex::*;
 use crate::render::asset_manager::AssetManager;
+use crate::render::bloom::Bloom;
+use crate::render::mirror::Mirrors;
 use crate::render::bindgroup::{
     GlobalBindGroup, GlobalBindGroupLayout, InstanceBufferBindGroupLayout, MaterialBindGroupLayout,
 };
@@ -25,6 +27,11 @@ pub struct RenderManager {
     pub scene_render: SceneRenderer,
     skybox: Skybox,
     grass: Grass,
+    bloom: Bloom,
+    mirrors: Mirrors,
+    global_bind_group_layout: GlobalBindGroupLayout,
+    /// Last camera from `update_camera`, for the mirrors.
+    camera: Option<Camera>,
     camera_buffer: Buffer<CameraUniform>,
     depth_texture: texture::Texture,
     lights_uniform: LightsUniform,
@@ -58,35 +65,54 @@ impl RenderManager {
 
         let depth_texture = texture::Texture::create_depth_texture(context, "depth_texture");
 
+        let shader = context
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("material shader"),
+                source: crate::render::shader_source(include_str!("shader.wgsl")),
+            });
+        let mirrors = Mirrors::new(
+            context,
+            &shader,
+            &global_bind_group_layout,
+            &material_bind_group_layout,
+            &instance_buffer_bind_group_layout,
+            &lights_buffer,
+        );
         let pipelines = {
-            let shader = context
-                .device
-                .create_shader_module(wgpu::ShaderModuleDescriptor {
-                    label: Some("material shader"),
-                    source: crate::render::shader_source(include_str!("shader.wgsl")),
-                });
             MaterialPipelines::new(
                 &context.device,
                 &shader,
                 &material_pipeline_layout,
                 &[Some(ModelVertex::desc())],
-                context.config.format,
+                Bloom::HDR_FORMAT,
             )
         };
         let scene_render = SceneRenderer::new(context, pipelines);
         let skybox = Skybox::new(
             &context.device,
             &global_bind_group_layout,
-            context.config.format,
+            Bloom::HDR_FORMAT,
         );
         let grass = Grass::new(
             &context.device,
             &global_bind_group_layout,
+            Bloom::HDR_FORMAT,
+        );
+
+        let bloom = Bloom::new(
+            &context.device,
             context.config.format,
+            context.config.width,
+            context.config.height,
         );
 
         Ok(Self {
             is_surface_configured: false,
+            bloom,
+            mirrors,
+            global_bind_group_layout,
+            camera: None,
             global_bg,
             camera_buffer,
             lights_uniform,
@@ -105,11 +131,18 @@ impl RenderManager {
             context.surface.configure(&context.device, &context.config);
             self.is_surface_configured = true;
             self.depth_texture = texture::Texture::create_depth_texture(context, "depth_texture");
+            self.bloom.resize(&context.device, width, height);
+            self.mirrors
+                .resize(context, &self.global_bind_group_layout, &self.lights_buffer);
         }
     }
     pub fn update_camera(&mut self, context: &RenderContext, camera: &Camera) {
+        self.camera = Some(camera.clone());
         self.camera_buffer
-            .update(&context.queue, &CameraUniform::from_camera(camera));
+            .update(
+                &context.queue,
+                &CameraUniform::from_camera(camera, context.config.width, context.config.height),
+            );
     }
     pub fn update_lights(&mut self, context: &RenderContext, lights: &[Light]) {
         self.lights_uniform.update(lights);
@@ -157,15 +190,23 @@ impl RenderManager {
         let view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
+        self.scene_render.update(context, assets, scene, camera_pos);
+        if let Some(camera) = &self.camera {
+            self.mirrors.prepare(context, assets, scene, camera);
+        }
+
         let mut encoder = context
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("Render Encoder"),
             });
+        self.mirrors
+            .render_reflections(&mut encoder, &self.scene_render, &self.skybox, assets);
         let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Render Pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &view,
+                // the scene renders in HDR; bloom composites it to `view`
+                view: self.bloom.hdr_view(),
                 resolve_target: None,
                 depth_slice: None,
                 ops: wgpu::Operations {
@@ -191,14 +232,15 @@ impl RenderManager {
             multiview_mask: None,
         });
 
-        self.scene_render.update(context, assets, scene, camera_pos);
         render_pass.set_bind_group(GlobalBindGroup::GROUP, self.global_bg.bind_group(), &[]);
-        self.scene_render.draw_solid(&mut render_pass, assets);
+        self.scene_render.draw_solid(&mut render_pass, assets, false);
         self.grass.draw(&mut render_pass);
         self.skybox.draw(&mut render_pass);
-        self.scene_render.draw_transparent(&mut render_pass, assets);
+        self.scene_render.draw_transparent(&mut render_pass, assets, false);
+        self.mirrors.draw(&mut render_pass, assets);
 
         drop(render_pass);
+        self.bloom.render(&mut encoder, &view);
 
         context.queue.submit(std::iter::once(encoder.finish()));
         context.queue.present(output);

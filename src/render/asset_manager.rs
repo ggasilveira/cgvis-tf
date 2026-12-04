@@ -225,6 +225,24 @@ impl AssetManager {
                 Some(mesh) if node_name.starts_with("COL_") => {
                     NodeKind::Collider(collider_walls(mesh, buffers, model_space)?)
                 }
+                Some(mesh) if node_name.starts_with("MIRROR_") => {
+                    let mut meshes = Vec::new();
+                    for primitive in mesh.primitives() {
+                        meshes.push(self.add_mesh(
+                            self.gltf_primitive2mesh(ctx, materials, buffers, primitive)?,
+                        ));
+                    }
+                    let (normal, center, radius) = mirror_plane(
+                        meshes.iter().map(|&m| self.get_mesh(m)),
+                    )
+                    .with_context(|| format!("mirror {node_name} has no area"))?;
+                    NodeKind::Mirror {
+                        meshes,
+                        normal,
+                        center,
+                        radius,
+                    }
+                }
                 Some(mesh) => {
                     let mut meshes = Vec::new();
                     // a GLTF primitive is our mesh, and a gltf mesh is our model
@@ -340,6 +358,7 @@ impl AssetManager {
             nodes: Vec::new(),
             roots: Vec::new(),
             skins: Vec::new(),
+            mirrors: Vec::new(),
         };
         // Our node order differs from the file's: skins refer to file indices.
         let mut node_map = HashMap::new();
@@ -376,6 +395,10 @@ impl AssetManager {
                 inverse_bind,
             });
         }
+        model.mirrors = (model.nodes.iter().enumerate())
+            .filter(|(_, n)| matches!(n.kind, NodeKind::Mirror { .. }))
+            .map(|(i, _)| i)
+            .collect();
         let idx = self.models.len();
         self.models.push(model);
         Ok(ModelId(idx))
@@ -384,6 +407,31 @@ impl AssetManager {
 
 /// Weights scaled to add up to 1 (exporters leave rounding errors). A vertex
 /// with no weight at all follows its first joint.
+/// Plane of a flat mirror mesh: (normal, center, radius). The normal is the
+/// area-weighted average of the triangle normals, so it follows the side the
+/// triangles face. None for a mesh without area.
+fn mirror_plane<'m>(meshes: impl Iterator<Item = &'m Mesh> + Clone) -> Option<(Vec3, Vec3, f32)> {
+    let mut normal = Vec3::ZERO;
+    let mut sum = Vec3::ZERO;
+    let mut count = 0;
+    for mesh in meshes.clone() {
+        for t in mesh.indices.chunks_exact(3) {
+            let [a, b, c] = [0, 1, 2].map(|i| mesh.positions[t[i] as usize]);
+            // length is twice the triangle's area
+            normal += (b - a).cross(c - a);
+        }
+        sum += mesh.positions.iter().sum::<Vec3>();
+        count += mesh.positions.len();
+    }
+    let normal = normal.try_normalize()?;
+    let center = sum / count as f32;
+    let radius = meshes
+        .flat_map(|m| m.positions.iter())
+        .map(|p| p.distance(center))
+        .fold(0.0, f32::max);
+    Some((normal, center, radius))
+}
+
 fn normalize_weights(weights: [f32; 4]) -> [f32; 4] {
     let sum: f32 = weights.iter().sum();
     if sum <= f32::EPSILON {

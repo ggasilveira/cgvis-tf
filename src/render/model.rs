@@ -21,6 +21,8 @@ pub struct Model {
     pub nodes: Vec<Node>,
     pub roots: Vec<usize>,
     pub skins: Vec<Skin>,
+    /// Indices of the `NodeKind::Mirror` nodes.
+    pub mirrors: Vec<usize>,
 }
 impl Model {
     pub fn node_index(&self, name: &str) -> Option<usize> {
@@ -42,6 +44,18 @@ pub enum NodeKind {
     /// A `COL_` node: not drawn. Holds its walls as model-space segments
     /// (vertical triangles flattened to a line on the xz plane).
     Collider(Vec<[Vec3; 2]>),
+    /// A `MIRROR_` node: a flat mesh that shows a planar reflection. Drawn by
+    /// the mirror renderer, not with the other meshes. The plane is in the
+    /// node's own space.
+    Mirror {
+        meshes: Vec<MeshId>,
+        /// Unit normal of the plane, toward the side the mesh faces.
+        normal: Vec3,
+        /// Center of the mesh, on the plane.
+        center: Vec3,
+        /// Farthest vertex from `center`, for culling.
+        radius: f32,
+    },
     Empty,
 }
 pub struct Node {

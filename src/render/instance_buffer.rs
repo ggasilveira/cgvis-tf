@@ -383,6 +383,9 @@ impl InstanceBuffer {
         assets: &AssetManager,
         pipelines: &MaterialPipelines,
         mode: AlphaMode,
+        // the view itself is mirrored (a mirror's reflection pass): every
+        // mesh's winding is reversed
+        flip: bool,
     ) {
         use super::bindgroup;
         let m = mode as usize;
@@ -403,7 +406,7 @@ impl InstanceBuffer {
                 batch.key.alpha_mode(),
                 batch.key.double_sided(),
                 batch.key.skinned(),
-                batch.key.mirrored(),
+                batch.key.mirrored() ^ flip,
             );
             if current_pipeline != Some(pipeline_key) {
                 let (mode, double_sided, skinned, mirrored) = pipeline_key;

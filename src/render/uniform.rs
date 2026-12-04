@@ -7,26 +7,43 @@ pub struct CameraUniform {
     view_position: [f32; 4],
     view_proj: [[f32; 4]; 4],
     inv_view_proj: [[f32; 4]; 4],
+    /// World-space plane (normal, offset): geometry where
+    /// `dot(normal, p) + offset < 0` is clipped. Mirrors use it to cut away
+    /// what's behind them; the main camera keeps everything.
+    clip_plane: [f32; 4],
+    /// Screen size in pixels: (width, height, 1 / width, 1 / height).
+    screen: [f32; 4],
 }
 impl CameraUniform {
+    /// A plane that clips nothing.
+    pub const NO_CLIP: glam::Vec4 = glam::Vec4::new(0.0, 0.0, 0.0, 1.0);
     pub fn new() -> Self {
         Self {
             view_position: [0.; 4],
             view_proj: glam::Mat4::IDENTITY.to_cols_array_2d(),
             inv_view_proj: glam::Mat4::IDENTITY.to_cols_array_2d(),
+            clip_plane: Self::NO_CLIP.to_array(),
+            screen: [1.0; 4],
         }
     }
-    pub fn from_camera(cam: &Camera) -> Self {
-        let mut out = Self::new();
-        out.update(cam);
-        out
+    pub fn from_camera(cam: &Camera, width: u32, height: u32) -> Self {
+        Self::from_view(cam.eye, cam.build_matrix(), Self::NO_CLIP, width, height)
     }
-    pub fn update(&mut self, cam: &Camera) {
-        // change this to `rows` if the uniform is row major
-        let view_proj = cam.build_matrix();
-        self.view_position = cam.eye.extend(1.).to_array();
-        self.view_proj = view_proj.to_cols_array_2d();
-        self.inv_view_proj = view_proj.inverse().to_cols_array_2d();
+    pub fn from_view(
+        eye: glam::Vec3,
+        view_proj: glam::Mat4,
+        clip_plane: glam::Vec4,
+        width: u32,
+        height: u32,
+    ) -> Self {
+        let (w, h) = (width.max(1) as f32, height.max(1) as f32);
+        Self {
+            view_position: eye.extend(1.).to_array(),
+            view_proj: view_proj.to_cols_array_2d(),
+            inv_view_proj: view_proj.inverse().to_cols_array_2d(),
+            clip_plane: clip_plane.to_array(),
+            screen: [w, h, 1.0 / w, 1.0 / h],
+        }
     }
 }
 
