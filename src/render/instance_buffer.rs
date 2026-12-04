@@ -110,6 +110,9 @@ pub struct Batch {
     pub mesh: MeshId,
     pub first: u32,
     pub count: u32,
+    /// World position of the batch's first instance. Blend batches are sorted
+    /// by it, and mirrors are ordered among them by it.
+    pub position: Vec3,
 }
 
 /// One thing to draw, produced by walking instances and their model nodes.
@@ -262,6 +265,7 @@ impl InstanceBuffer {
                     mesh: item.mesh,
                     first: index as u32,
                     count: 1,
+                    position: item.world.w_axis.truncate(),
                 });
             } else {
                 self.batches.last_mut().unwrap().count += 1;
@@ -396,9 +400,42 @@ impl InstanceBuffer {
         // mesh's winding is reversed
         flip: bool,
     ) {
-        use super::bindgroup;
+        self.draw_batches(pass, assets, pipelines, self.mode_batches(mode), flip);
+    }
+
+    fn mode_batches(&self, mode: AlphaMode) -> &[Batch] {
         let m = mode as usize;
-        let batches = &self.batches[self.mode_offsets[m]..self.mode_offsets[m + 1]];
+        &self.batches[self.mode_offsets[m]..self.mode_offsets[m + 1]]
+    }
+
+    /// Positions of the blend batches, in draw order (back to front).
+    pub fn blend_positions(&self) -> impl Iterator<Item = Vec3> + '_ {
+        self.mode_batches(AlphaMode::Blend).iter().map(|b| b.position)
+    }
+
+    /// Draws blend batches `range` (indices into `blend_positions`), so other
+    /// transparent things (mirrors) can be drawn in between.
+    pub fn draw_blend_range(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        assets: &AssetManager,
+        pipelines: &MaterialPipelines,
+        range: std::ops::Range<usize>,
+        flip: bool,
+    ) {
+        let batches = &self.mode_batches(AlphaMode::Blend)[range];
+        self.draw_batches(pass, assets, pipelines, batches, flip);
+    }
+
+    fn draw_batches(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        assets: &AssetManager,
+        pipelines: &MaterialPipelines,
+        batches: &[Batch],
+        flip: bool,
+    ) {
+        use super::bindgroup;
         if batches.is_empty() {
             return;
         }

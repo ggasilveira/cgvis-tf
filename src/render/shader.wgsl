@@ -249,7 +249,7 @@ fn fs_mirror(
     let view_dir = normalize(camera.view_pos.xyz - in.world_position);
 
     // Schlick's Fresnel: how much of the light is reflected at this angle
-    let f0 = mix(vec3(0.04), albedo.rgb, clamp(mat_settings.metallic, 0.0, 1.0));
+    let f0 = mix(vec3(0.3), albedo.rgb, clamp(mat_settings.metallic, 0.0, 1.0));
     let fresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(n, view_dir), 0.0), 5.0);
 
     // The normal map shifts the lookup by where the bent normal points on screen.

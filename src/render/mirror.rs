@@ -7,8 +7,8 @@
 //! and since a mirrored view reverses every triangle's winding, the pass draws
 //! with the opposite-winding pipelines.
 //!
-//! The mirror surfaces themselves are drawn last in the main pass with
-//! `fs_mirror`, which reads the reflection at its own screen position. A
+//! The mirror surfaces themselves are drawn in the main pass, sorted in among
+//! the transparent geometry (`draw_with_transparent`), with `fs_mirror`, which reads the reflection at its own screen position. A
 //! mirror without a slot shows no reflection (a black texture): only its
 //! material.
 //!
@@ -18,7 +18,7 @@
 //! Frame order:
 //!   prepare()             pick mirrors, write their cameras
 //!   render_reflections()  one pass per reflection, before the main pass
-//!   draw()                in the main pass, after transparent geometry
+//!   draw_with_transparent()  in the main pass, with transparent geometry
 
 use glam::{Mat3, Mat4, Vec3};
 
@@ -69,7 +69,18 @@ struct Slot {
 struct Drawn {
     meshes: Vec<MeshId>,
     slot: Option<usize>,
+    /// The mirror's plane, `dot(normal, p) + offset = 0`, with the normal
+    /// turned toward the camera.
+    normal: Vec3,
+    offset: f32,
+    /// From the camera to its center, to order mirrors drawn at the same point.
+    center_distance: f32,
 }
+
+/// A transparent object whose origin is less than this behind a mirror's
+/// plane still counts as in front of it, so something standing on a puddle
+/// (origin at its feet, at or just under the water) isn't drawn under it.
+const BEHIND_MARGIN: f32 = 0.1;
 
 pub struct Mirrors {
     pipeline: wgpu::RenderPipeline,
@@ -403,9 +414,14 @@ impl Mirrors {
                 slot
             });
             data.push(InstanceData::new(c.world, 0, Visibility::All.mask()));
+            let side = if c.normal.dot(eye - c.center) < 0.0 { -1.0 } else { 1.0 };
+            let normal = c.normal * side;
             self.drawn.push(Drawn {
                 meshes: c.meshes,
                 slot,
+                normal,
+                offset: -normal.dot(c.center),
+                center_distance: (c.center - eye).length(),
             });
         }
         if !data.is_empty() {
@@ -455,39 +471,77 @@ impl Mirrors {
         }
     }
 
-    /// Draws the mirror surfaces. Call in the main pass, after transparent
-    /// geometry, with the main camera's global bind group set.
-    pub fn draw(&self, pass: &mut wgpu::RenderPass, assets: &AssetManager) {
-        if self.drawn.is_empty() {
-            return;
+    /// Draws the scene's transparent geometry and the mirror surfaces,
+    /// interleaved back to front. Call in the main pass, in place of
+    /// `SceneRenderer::draw_transparent`, with the main camera's global bind
+    /// group set.
+    ///
+    /// Nothing on the camera's side of a mirror's plane can be behind the
+    /// mirror, so each mirror is drawn right after the last transparent batch
+    /// behind its plane (or first, if none is). Sorting mirrors by distance
+    /// alone would get a large one wrong: a puddle covering the map has its
+    /// center far away but is under everything standing on it.
+    pub fn draw_with_transparent(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        assets: &AssetManager,
+        scene: &SceneRenderer,
+    ) {
+        let positions: Vec<Vec3> = scene.transparent_positions().collect();
+        // (draw after this many batches, -distance, index), so mirrors at the
+        // same point go far to near
+        let mut order: Vec<(usize, f32, usize)> = self
+            .drawn
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let after = positions
+                    .iter()
+                    .rposition(|&p| m.normal.dot(p) + m.offset < -BEHIND_MARGIN)
+                    .map_or(0, |last| last + 1);
+                (after, -m.center_distance, i)
+            })
+            .collect();
+        order.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+
+        let mut drawn_up_to = 0;
+        for (after, _, i) in order {
+            scene.draw_transparent_range(pass, assets, drawn_up_to..after);
+            drawn_up_to = after;
+            self.draw_one(pass, assets, i);
         }
+        scene.draw_transparent_range(pass, assets, drawn_up_to..positions.len());
+    }
+
+    /// Draws mirror surface `i` of `drawn`. Sets everything it uses, since
+    /// transparent batches may have been drawn in between.
+    fn draw_one(&self, pass: &mut wgpu::RenderPass, assets: &AssetManager, i: usize) {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(
             InstanceBufferBindGroup::GROUP,
             self.instance_bind_group.bind_group(),
             &[],
         );
-        for (i, mirror) in self.drawn.iter().enumerate() {
-            let reflection = match mirror.slot {
-                Some(slot) => &self.slots[slot].reflection,
-                None => &self.no_reflection,
-            };
-            pass.set_bind_group(REFLECTION_GROUP, reflection, &[]);
-            for &mesh in &mirror.meshes {
-                let mesh = assets.get_mesh(mesh);
-                pass.set_bind_group(
-                    MaterialBindGroupLayout::GROUP,
-                    assets.get_material(mesh.material).bind_group.bind_group(),
-                    &[],
-                );
-                pass.set_vertex_buffer(0, mesh.vertex_buffer.buffer().slice(..));
-                pass.set_index_buffer(
-                    mesh.index_buffer.buffer().slice(..),
-                    wgpu::IndexFormat::Uint32,
-                );
-                let i = i as u32;
-                pass.draw_indexed(0..mesh.num_elements, 0, i..i + 1);
-            }
+        let mirror = &self.drawn[i];
+        let reflection = match mirror.slot {
+            Some(slot) => &self.slots[slot].reflection,
+            None => &self.no_reflection,
+        };
+        pass.set_bind_group(REFLECTION_GROUP, reflection, &[]);
+        for &mesh in &mirror.meshes {
+            let mesh = assets.get_mesh(mesh);
+            pass.set_bind_group(
+                MaterialBindGroupLayout::GROUP,
+                assets.get_material(mesh.material).bind_group.bind_group(),
+                &[],
+            );
+            pass.set_vertex_buffer(0, mesh.vertex_buffer.buffer().slice(..));
+            pass.set_index_buffer(
+                mesh.index_buffer.buffer().slice(..),
+                wgpu::IndexFormat::Uint32,
+            );
+            let i = i as u32;
+            pass.draw_indexed(0..mesh.num_elements, 0, i..i + 1);
         }
     }
 }
