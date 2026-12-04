@@ -2,14 +2,16 @@ use std::f32::consts::PI;
 
 use crate::engine::prelude::*;
 
-pub struct PlayerMirror {
+/// Height of the camera above the body's feet (man.glb is ~1.85 m tall).
+const EYE_HEIGHT: f32 = 1.7;
+
+/// The player's body. The camera is inside its head, so it's only drawn in
+/// mirror reflections (`Visibility::ReflectionsOnly`).
+pub struct PlayerBody {
     walk_dir: Vec3,
     t: f32,
 }
-impl Behaviour for PlayerMirror {
-    fn start(&mut self, ctx: &mut Context) {
-        ctx.transform_mut().scale.y = -1.0;
-    }
+impl Behaviour for PlayerBody {
     fn update(&mut self, ctx: &mut Context) {
         let p_id = ctx.find("player").unwrap();
         let player = ctx.object(p_id).unwrap();
@@ -19,8 +21,7 @@ impl Behaviour for PlayerMirror {
         let pitch = pb.pitch;
 
         let t = ctx.transform_mut();
-        t.position = pt.position;
-        t.position.y = 0.;
+        t.position = pt.position - Vec3::Y * EYE_HEIGHT;
         t.rotation = Quat::from_rotation_y(yaw);
 
         let s = (self.t * 2.0 * PI).sin();
@@ -75,13 +76,14 @@ impl Behaviour for Player {
             inner_angle: 20f32.to_radians(),
             outer_angle: 30f32.to_radians(),
         }));
-        ctx.spawn("player_mirror")
-            .with_behaviour(PlayerMirror {
+        ctx.spawn("player_body")
+            .with_behaviour(PlayerBody {
                 walk_dir: Vec3::ZERO,
                 t: 0.,
             })
             .with_model("models/man.glb", Mobility::Dynamic)
-            .unwrap();
+            .unwrap()
+            .with_visibility(Visibility::ReflectionsOnly);
     }
     fn update(&mut self, ctx: &mut Context) {
         let input = ctx.input();
@@ -109,18 +111,27 @@ impl Behaviour for Player {
             self.speed
         };
 
-        let mirror: &mut PlayerMirror = ctx
-            .get_behaviour_mut(ctx.find("player_mirror").unwrap())
+        let body: &mut PlayerBody = ctx
+            .get_behaviour_mut(ctx.find("player_body").unwrap())
             .unwrap();
-        mirror.walk_dir = dir;
+        body.walk_dir = dir;
 
-        let mut position = ctx.transform().position + dir * speed * delta;
-        let center = ctx.resolve_circle(Circle {
-            center: Vec2::new(position.x, position.z),
-            radius: self.radius,
-        });
-        position.x = center.x;
-        position.z = center.y;
+        // Collision only pushes the player out of whatever they overlap, so a
+        // step longer than the radius could carry them across a wall. Split
+        // the motion into steps of at most half the radius, resolving after
+        // each, so low frame rates can't tunnel.
+        let motion = dir * speed * delta;
+        let steps = (motion.length() / (self.radius * 0.5)).ceil().max(1.0) as u32;
+        let mut position = ctx.transform().position;
+        for _ in 0..steps {
+            position += motion / steps as f32;
+            let center = ctx.resolve_circle(Circle {
+                center: Vec2::new(position.x, position.z),
+                radius: self.radius,
+            });
+            position.x = center.x;
+            position.z = center.y;
+        }
 
         let transform = ctx.transform_mut();
         transform.position = position;

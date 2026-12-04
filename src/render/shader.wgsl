@@ -19,6 +19,8 @@ struct InstanceData {
     normal: mat3x3<f32>,
     // skinned meshes: where this instance's matrices start in `joints`
     joint_offset: u32,
+    // bit mask of the views that draw this instance (1 = main, 2 = reflection)
+    visibility: u32,
 }
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
@@ -73,7 +75,11 @@ fn transform_vertex(v: VertexInput, inst: InstanceData, skin: mat4x4<f32>) -> Ve
     out.world_normal = inst.normal * (skin3 * v.normal);
     out.world_tangent = inst.normal * (skin3 * v.tangent);
     out.world_bitangent = inst.normal * (skin3 * v.bitangent);
-    out.clip_distances[0] = dot(camera.clip_plane.xyz, out.world_position) + camera.clip_plane.w;
+    // Instances hidden in this view get a negative clip distance on every
+    // vertex, so the GPU drops their triangles before any pixel work.
+    let visible = (inst.visibility & camera.view.x) != 0u;
+    let plane_distance = dot(camera.clip_plane.xyz, out.world_position) + camera.clip_plane.w;
+    out.clip_distances[0] = select(-1.0, plane_distance, visible);
     return out;
 }
 

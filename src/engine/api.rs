@@ -44,7 +44,7 @@ use crate::render::context::RenderContext;
 use crate::render::grass::GrassGround;
 use crate::render::light::Light;
 use crate::render::model::NodeKind;
-use crate::render::scene::{Instance, InstanceKey, Mobility, Pose, Scene};
+use crate::render::scene::{Instance, InstanceKey, Mobility, Pose, Scene, Visibility};
 use anyhow::Context as _;
 use glam::{Mat4, Quat, Vec2, Vec3};
 use slotmap::{SlotMap, new_key_type};
@@ -374,6 +374,22 @@ impl<'a> Context<'a> {
     }
 
     /// Puts every bone of the object back in its rest pose.
+    /// Which views draw the object's model: e.g. `ReflectionsOnly` for the
+    /// first-person player's body. Does nothing for an object without a model.
+    pub fn set_visibility(&mut self, id: GameObjectId, visibility: Visibility) {
+        let world = &mut *self.world;
+        let Some(instance) = (world.objects.get(id))
+            .and_then(|o| o.instance)
+            .and_then(|k| world.scene.instances.get_mut(k))
+        else {
+            return;
+        };
+        if instance.visibility != visibility {
+            instance.visibility = visibility;
+            world.static_dirty |= instance.mobility == Mobility::Static;
+        }
+    }
+
     pub fn reset_pose(&mut self, id: GameObjectId) {
         let world = &mut *self.world;
         let Some(instance) = world
@@ -622,6 +638,11 @@ impl<'a> Context<'a> {
     ) -> anyhow::Result<GameObjectId> {
         let prefab = self.prefab(name)?;
         let model = prefab.model.clone();
+        let visibility = match prefab.visibility {
+            level::Visibility::All => Visibility::All,
+            level::Visibility::Main => Visibility::MainViewOnly,
+            level::Visibility::Reflections => Visibility::ReflectionsOnly,
+        };
         let from_model = with_colliders && prefab.colliders == Some(ColliderSource::Model);
         let colliders: Vec<_> = if with_colliders {
             prefab.collider_defs.iter().map(convert_collider).collect()
@@ -632,7 +653,8 @@ impl<'a> Context<'a> {
         let mut object = self
             .spawn(name)
             .with_transform(transform)
-            .with_model(&model, mobility)?;
+            .with_model(&model, mobility)?
+            .with_visibility(visibility);
         if from_model {
             object = object.with_model_colliders();
         }
@@ -716,9 +738,15 @@ impl ObjectBuilder<'_, '_> {
             mobility,
             bodies: Vec::new(),
             pose: None,
+            visibility: Visibility::All,
         }));
         world.static_dirty |= mobility == Mobility::Static;
         Ok(self)
+    }
+    /// Which views draw the model (`with_model` first). Default: all.
+    pub fn with_visibility(self, visibility: Visibility) -> Self {
+        self.ctx.set_visibility(self.id, visibility);
+        self
     }
     pub fn with_collider(self, collider: Collider) -> Self {
         self.ctx.world.objects[self.id].colliders.push(collider);
