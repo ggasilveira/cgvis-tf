@@ -44,7 +44,7 @@ use crate::render::context::RenderContext;
 use crate::render::grass::GrassGround;
 use crate::render::light::Light;
 use crate::render::model::NodeKind;
-use crate::render::scene::{Instance, InstanceKey, Mobility, Pose, Scene, Visibility};
+use crate::render::scene::{Instance, InstanceKey, LightId, Mobility, Pose, Scene, Visibility};
 use anyhow::Context as _;
 use glam::{Mat4, Quat, Vec2, Vec3};
 use slotmap::{SlotMap, new_key_type};
@@ -263,11 +263,19 @@ impl<'a> Context<'a> {
     pub fn camera_mut(&mut self) -> &mut Camera {
         &mut self.world.camera
     }
-    pub fn lights(&self) -> &[Light] {
-        &self.world.scene.lights
+    /// Adds a light from code (lights in models come with them). Keep the
+    /// id to move or remove it.
+    pub fn add_light(&mut self, light: Light) -> LightId {
+        self.world.scene.lights.insert(light)
     }
-    pub fn lights_mut(&mut self) -> &mut Vec<Light> {
-        &mut self.world.scene.lights
+    pub fn light(&self, id: LightId) -> Option<&Light> {
+        self.world.scene.lights.get(id)
+    }
+    pub fn light_mut(&mut self, id: LightId) -> Option<&mut Light> {
+        self.world.scene.lights.get_mut(id)
+    }
+    pub fn remove_light(&mut self, id: LightId) -> Option<Light> {
+        self.world.scene.lights.remove(id)
     }
     /// Closes the game at the end of the frame.
     pub fn quit(&mut self) {

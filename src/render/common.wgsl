@@ -34,7 +34,8 @@ struct Light {
     // 16 bytes
     inner_angle: f32,
     outer_angle: f32,
-    padding1: u32,
+    // where the light fades out completely; 0 for none (directional)
+    range: f32,
     padding2: u32,
 }
 const LIGHTS_MAX: u32 = 16; // uniform::LIGHTS_SIZE
@@ -65,6 +66,14 @@ fn sample_light(light: Light, pos: vec3<f32>) -> LightSample {
     out.dir = to_light * inverseSqrt(dist2);
     // inverse square falloff
     var attenuation = light.intensity / pow(dist2, 0.6);
+    // Fade smoothly to zero at the range (the window from the glTF
+    // KHR_lights_punctual spec), so the light ends where the engine thinks it
+    // does and switching lights in or out of the 16 isn't visible.
+    if light.range > 0.0 {
+        let r2 = dist2 / (light.range * light.range);
+        let window = clamp(1.0 - r2 * r2, 0.0, 1.0);
+        attenuation *= window * window;
+    }
     if light.typ == LIGHT_SPOT {
         // angles are half-angles of the cone, in radians
         let cos_angle = dot(-out.dir, normalize(light.direction));

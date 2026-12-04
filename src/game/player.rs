@@ -3,7 +3,7 @@ use std::f32::consts::PI;
 use crate::engine::prelude::*;
 
 /// Height of the camera above the body's feet (man.glb is ~1.85 m tall).
-const EYE_HEIGHT: f32 = 1.7;
+const EYE_HEIGHT: f32 = 1.8;
 
 /// The player's body. The camera is inside its head, so it's only drawn in
 /// mirror reflections (`Visibility::ReflectionsOnly`).
@@ -50,8 +50,10 @@ pub struct Player {
     radius: f32,
     /// Radians per pixel of mouse movement.
     sensitivity: f32,
+    flashlight: Option<LightId>,
 }
 impl Player {
+    const LIGHT_INTENSITY: f32 = 4.0;
     pub fn new() -> Self {
         Self {
             pitch: 0.0,
@@ -59,6 +61,7 @@ impl Player {
             speed: 10.0,
             radius: 0.3,
             sensitivity: 0.005,
+            flashlight: None,
         }
     }
     pub fn look_direction(&self) -> Vec3 {
@@ -68,14 +71,15 @@ impl Player {
 impl Behaviour for Player {
     fn start(&mut self, ctx: &mut Context) {
         let t = ctx.transform().clone();
-        ctx.lights_mut().push(Light::Spot(SpotLight {
+        self.flashlight = Some(ctx.add_light(Light::Spot(SpotLight {
             position: t.position,
             direction: self.look_direction(),
             color: Vec3::ONE,
-            intensity: 4.0,
+            intensity: Self::LIGHT_INTENSITY,
             inner_angle: 20f32.to_radians(),
             outer_angle: 30f32.to_radians(),
-        }));
+            range: None,
+        })));
         ctx.spawn("player_body")
             .with_behaviour(PlayerBody {
                 walk_dir: Vec3::ZERO,
@@ -88,6 +92,7 @@ impl Behaviour for Player {
     fn update(&mut self, ctx: &mut Context) {
         let input = ctx.input();
         let delta = ctx.time().delta;
+        let toggle_light = input.clicked_mouse.contains(&MouseButton::Right);
 
         // Mouse deltas are already per frame, so they aren't scaled by delta.
         self.yaw -= input.mouse_delta().x * self.sensitivity;
@@ -140,11 +145,21 @@ impl Behaviour for Player {
 
         let look = self.look_direction();
         let camera = ctx.camera_mut();
-        camera.eye = position;
-        camera.target = position + look;
+        let mut cam_pos = position;
+        cam_pos.y += EYE_HEIGHT;
 
-        if let Light::Spot(l) = &mut ctx.lights_mut()[0] {
-            l.position = position + light_offset;
+        camera.eye = cam_pos;
+        camera.target = cam_pos + look;
+
+        if let Some(Light::Spot(l)) = self.flashlight.and_then(|id| ctx.light_mut(id)) {
+            if toggle_light {
+                if l.intensity < 0.001 {
+                    l.intensity = Self::LIGHT_INTENSITY;
+                } else {
+                    l.intensity = 0.0;
+                }
+            }
+            l.position = cam_pos + light_offset;
             l.direction = look;
         }
     }

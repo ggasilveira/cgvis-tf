@@ -72,7 +72,8 @@ pub struct LightUniform {
     // 16 bytes
     pub inner_angle: f32,
     pub outer_angle: f32,
-    padding1: u32,
+    /// Where the light fades out completely; 0 for none (directional).
+    pub range: f32,
     padding2: u32,
 }
 impl LightUniform {
@@ -87,7 +88,7 @@ impl LightUniform {
                 intensity: pt.intensity,
                 inner_angle: 0.0,
                 outer_angle: 0.0,
-                padding1: 0,
+                range: light.reach(),
                 padding2: 0,
             },
             Light::Directional(dir) => LightUniform {
@@ -99,7 +100,7 @@ impl LightUniform {
                 intensity: dir.intensity,
                 inner_angle: 0.0,
                 outer_angle: 0.0,
-                padding1: 0,
+                range: 0.0,
                 padding2: 0,
             },
             Light::Spot(spot) => LightUniform {
@@ -111,7 +112,7 @@ impl LightUniform {
                 intensity: spot.intensity,
                 inner_angle: spot.inner_angle,
                 outer_angle: spot.outer_angle,
-                padding1: 0,
+                range: light.reach(),
                 padding2: 0,
             },
         }
@@ -119,6 +120,9 @@ impl LightUniform {
 }
 
 pub const LIGHTS_SIZE: usize = 16;
+/// Lights whose reach ends farther than this from the camera aren't
+/// uploaded: the fog hides anything they'd light.
+const MAX_LIGHT_DISTANCE: f32 = 100.0;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -136,10 +140,27 @@ impl LightsUniform {
             padding: [0; 3],
         }
     }
-    pub fn update(&mut self, lights: &[Light]) {
-        assert!(lights.len() <= LIGHTS_SIZE, "maximum light limit exceeded");
-        self.size = lights.len() as u32;
-        for (i, light) in lights.iter().enumerate() {
+    /// Uploads the lights that matter most from `camera`, at most
+    /// `LIGHTS_SIZE`: directional lights first, then by how close the edge
+    /// of each light's reach is to the camera. Lights whose reach ends
+    /// farther than `MAX_LIGHT_DISTANCE` away are dropped. Since each light
+    /// fades to zero at its reach, swapping one in or out at the edge of the
+    /// limit doesn't pop.
+    pub fn update(&mut self, lights: &[Light], camera: glam::Vec3) {
+        let mut chosen: Vec<(f32, &Light)> = lights
+            .iter()
+            .filter_map(|light| match light.position() {
+                None => Some((f32::NEG_INFINITY, light)),
+                Some(position) => {
+                    let gap = (position.distance(camera) - light.reach()).max(0.0);
+                    (gap < MAX_LIGHT_DISTANCE).then_some((gap, light))
+                }
+            })
+            .collect();
+        chosen.sort_by(|a, b| a.0.total_cmp(&b.0));
+        chosen.truncate(LIGHTS_SIZE);
+        self.size = chosen.len() as u32;
+        for (i, (_, light)) in chosen.iter().enumerate() {
             self.lights[i] = LightUniform::new(light);
         }
     }
