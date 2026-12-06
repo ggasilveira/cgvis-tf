@@ -10,6 +10,8 @@ pub struct Input {
     pub down_mouse: HashSet<MouseButton>,
     pub clicked_keys: HashSet<KeyCode>,
     pub clicked_mouse: HashSet<MouseButton>,
+    pub cursor: Option<Vec2>,
+    pub left_click_position: Option<Vec2>,
     pub mouse_delta: Vec2,
 }
 impl Input {
@@ -19,6 +21,8 @@ impl Input {
             down_mouse: HashSet::new(),
             clicked_keys: HashSet::new(),
             clicked_mouse: HashSet::new(),
+            cursor: None,
+            left_click_position: None,
             mouse_delta: Vec2::ZERO,
         }
     }
@@ -51,6 +55,9 @@ impl Input {
     pub fn press_mouse(&mut self, button: MouseButton) {
         if self.down_mouse.insert(button) {
             self.clicked_mouse.insert(button);
+            if button == MouseButton::Left {
+                self.left_click_position = self.cursor;
+            }
         }
     }
     pub fn release_mouse(&mut self, button: MouseButton) {
@@ -58,6 +65,7 @@ impl Input {
     }
     /// Clears the per-frame state ("clicked" means "pressed this frame").
     pub fn end_frame(&mut self) {
+        self.left_click_position = None;
         self.clicked_keys.clear();
         self.clicked_mouse.clear();
     }

@@ -44,8 +44,6 @@ pub struct Engine {
 }
 impl Engine {
     pub fn new(window: winit::window::Window, setup: Setup) -> anyhow::Result<Self> {
-        window.set_cursor_grab(winit::window::CursorGrabMode::Locked)?;
-        window.set_cursor_visible(false);
         let context = RenderContext::new(window)?;
         let render = RenderManager::new(&context)?;
         let assets = AssetManager::new(&context, "assets")?;
@@ -53,7 +51,7 @@ impl Engine {
             eye: glam::Vec3::new(0.0, 1.0, 2.0),
             target: glam::Vec3::ZERO,
             aspect: context.config.width as f32 / context.config.height as f32,
-            fovy: 45.0,
+            fovy: 45f32.to_radians(),
             znear: 0.1,
             zfar: 1000.0,
         };
@@ -89,6 +87,7 @@ impl Engine {
         engine.world.sync_transforms();
         // Loading took a while; don't count it as the first frame's delta.
         engine.last_frame = Instant::now();
+        engine.context.window.request_redraw();
         Ok(engine)
     }
     pub fn device_event(
@@ -129,6 +128,13 @@ impl Engine {
                     &self.assets,
                     &self.world.scene,
                     self.world.camera.eye,
+                    self.world.overlay.uniform(
+                        Vec2::new(
+                            self.context.config.width as f32,
+                            self.context.config.height as f32,
+                        ),
+                        self.time.elapsed,
+                    ),
                 ) {
                     Ok(_) => {}
                     Err(e) => {
@@ -153,6 +159,10 @@ impl Engine {
                     self.input.release_key(code);
                 }
             }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.input.cursor = Some(Vec2::new(position.x as f32, position.y as f32))
+            }
+            WindowEvent::CursorLeft { .. } => self.input.cursor = None,
             WindowEvent::MouseInput { state, button, .. } => {
                 if state.is_pressed() {
                     self.input.press_mouse(button);
@@ -169,7 +179,10 @@ impl Engine {
         let ids = self.world.object_ids();
         for phase in [Phase::Start, Phase::Update, Phase::LateUpdate] {
             for &id in &ids {
-                self.run_behaviours(id, phase);
+                if phase == Phase::Start || !self.world.paused || Some(id) == self.world.controller
+                {
+                    self.run_behaviours(id, phase);
+                }
             }
         }
 

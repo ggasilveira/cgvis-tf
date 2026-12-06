@@ -140,10 +140,39 @@ fn tonemap(c: vec3<f32>) -> vec3<f32> {
     return select(rolled, c, c <= vec3(SHOULDER));
 }
 
+struct Overlay {
+    button: vec4<f32>,
+    caption: vec4<f32>,
+    effects: vec4<f32>, // button row, caption row, exposure, time
+    menu: vec4<f32>, // second button row, second button y, backdrop brightness, prompt row
+}
+@group(0) @binding(3) var labels: texture_2d<f32>;
+@group(0) @binding(4) var<uniform> overlay: Overlay;
+
+fn label(color: vec3<f32>, pixel: vec2<f32>, rect: vec4<f32>, row: f32) -> vec3<f32> {
+    let uv = (pixel - rect.xy) / rect.zw;
+    if row < 0.0 || any(uv < vec2(0.0)) || any(uv >= vec2(1.0)) { return color; }
+    let rows = f32(textureDimensions(labels).y) / 64.0;
+    let ink = textureSampleLevel(labels, src_sampler, vec2(uv.x, (row + uv.y) / rows), 0.0);
+    return mix(color, ink.rgb, ink.a);
+}
+
 @fragment
 fn fs_composite(in: VertexOutput) -> @location(0) vec4<f32> {
     let scene = finite_color(textureSampleLevel(src, src_sampler, in.uv, 0.0).rgb);
     let glow = textureSampleLevel(bloom, src_sampler, in.uv, 0.0).rgb;
     // the surface is sRGB: the hardware applies the gamma curve
-    return vec4(tonemap(scene + glow * STRENGTH), 1.0);
+    let p = in.clip_position.xy;
+    let seed = dot(p, vec2(0.06711056, 0.00583715)) + fract(overlay.effects.w * 17.13);
+    let grain = fract(52.9829189 * fract(seed));
+    var color = mix(tonemap(scene + glow * STRENGTH), vec3(grain * grain), overlay.effects.z);
+    color *= overlay.menu.z;
+    color = label(color, p, overlay.button, overlay.effects.x);
+    let second_button = vec4(overlay.button.x, overlay.menu.y, overlay.button.zw);
+    color = label(color, p, second_button, overlay.menu.x);
+    color = label(color, p, overlay.caption, overlay.effects.y);
+    let prompt_y = f32(textureDimensions(src).y) - 1.6 * overlay.button.w;
+    let prompt = vec4(overlay.button.x, prompt_y, overlay.button.zw);
+    color = label(color, p, prompt, overlay.menu.w);
+    return vec4(color, 1.0);
 }

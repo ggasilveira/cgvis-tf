@@ -24,6 +24,7 @@ pub const VIEW_REFLECTION: u32 = 1 << 1;
 /// Which views draw an instance.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Visibility {
+    Hidden,
     #[default]
     All,
     /// Hidden in mirror reflections.
@@ -34,6 +35,7 @@ pub enum Visibility {
 impl Visibility {
     pub fn mask(self) -> u32 {
         match self {
+            Visibility::Hidden => 0,
             Visibility::All => VIEW_MAIN | VIEW_REFLECTION,
             Visibility::MainViewOnly => VIEW_MAIN,
             Visibility::ReflectionsOnly => VIEW_REFLECTION,
