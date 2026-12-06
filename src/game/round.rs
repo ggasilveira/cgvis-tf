@@ -174,7 +174,7 @@ impl Controller {
         ctx.camera_mut().eye = eye;
         ctx.camera_mut().target = eye + Vec3::Z;
         let id = ctx.this();
-        *ctx.get_behaviour_mut::<Slenderman>(id).unwrap() = Default::default();
+        *ctx.get_behaviour_mut::<Slenderman>(id).unwrap() = Slenderman::new();
         ctx.set_visibility(id, Visibility::Hidden);
         ctx.capture_cursor(true);
         ctx.pause_simulation(false);

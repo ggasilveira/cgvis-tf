@@ -33,6 +33,15 @@ fn in_view(camera: &Camera, feet: Vec3) -> bool {
 }
 
 impl Slenderman {
+    pub fn new() -> Self {
+        Self {
+            visible: false,
+            pages: 0,
+            timer: 20.0,
+            exposure: 0.0,
+            capture_time: None,
+        }
+    }
     pub fn captured(&self) -> bool {
         self.capture_time.is_some()
     }
@@ -41,7 +50,7 @@ impl Slenderman {
         let rate = if looking {
             1. / 3.
         } else if nearby {
-            1. / 12.
+            1. / 6.
         } else {
             -0.5
         };
@@ -65,7 +74,7 @@ impl Slenderman {
             nearby && camera.forward().dot(to.normalize_or_zero()) >= 15f32.to_radians().cos();
         let contact = player.distance(model.position) <= 1. && clear(player, model.position);
         let captured = self.expose(delta, nearby, gaze) || contact;
-        let noise = (self.exposure as f32).max(if nearby { 0.12 } else { 0. });
+        let noise = self.exposure as f32;
         (captured, noise)
     }
 
@@ -159,7 +168,7 @@ impl Behaviour for Slenderman {
                 };
                 return;
             }
-            ctx.overlay().noise = noise;
+            ctx.overlay().noise = noise * noise;
         }
         let (interval, distance) = difficulty(pages);
         if self.pages != pages {
