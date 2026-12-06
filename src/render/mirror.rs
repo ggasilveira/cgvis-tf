@@ -43,7 +43,7 @@ use super::vertex::{ModelVertex, Vertex};
 
 /// Reflections rendered per frame. Each costs about one scene render at half
 /// resolution (without grass).
-const MAX_SLOTS: usize = 2;
+const MAX_SLOTS: usize = 1;
 /// Mirror surfaces drawn per frame, with or without a reflection.
 const MAX_DRAWN: usize = 64;
 /// Mirrors farther than this (from their nearest edge) get no reflection.
@@ -414,7 +414,11 @@ impl Mirrors {
                 slot
             });
             data.push(InstanceData::new(c.world, 0, Visibility::All.mask()));
-            let side = if c.normal.dot(eye - c.center) < 0.0 { -1.0 } else { 1.0 };
+            let side = if c.normal.dot(eye - c.center) < 0.0 {
+                -1.0
+            } else {
+                1.0
+            };
             let normal = c.normal * side;
             self.drawn.push(Drawn {
                 meshes: c.meshes,
