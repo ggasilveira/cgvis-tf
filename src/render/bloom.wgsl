@@ -31,8 +31,14 @@ fn vs_main(@builtin(vertex_index) i: u32) -> VertexOutput {
     return VertexOutput(vec4(ndc, 0.0, 1.0), vec2(uv.x, 1.0 - uv.y));
 }
 
+// A non-finite HDR sample must not propagate through the bloom pyramid.
+fn finite_color(c: vec3<f32>) -> vec3<f32> {
+    let exponent = bitcast<vec3<u32>>(c) & vec3<u32>(0x7f800000u);
+    return select(c, vec3(0.0), exponent == vec3<u32>(0x7f800000u));
+}
+
 fn sample_at(uv: vec2<f32>, texel: vec2<f32>, x: f32, y: f32) -> vec3<f32> {
-    return textureSampleLevel(src, src_sampler, uv + vec2(x, y) * texel, 0.0).rgb;
+    return finite_color(textureSampleLevel(src, src_sampler, uv + vec2(x, y) * texel, 0.0).rgb);
 }
 
 fn luma(c: vec3<f32>) -> f32 {
@@ -136,7 +142,7 @@ fn tonemap(c: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_composite(in: VertexOutput) -> @location(0) vec4<f32> {
-    let scene = textureSampleLevel(src, src_sampler, in.uv, 0.0).rgb;
+    let scene = finite_color(textureSampleLevel(src, src_sampler, in.uv, 0.0).rgb);
     let glow = textureSampleLevel(bloom, src_sampler, in.uv, 0.0).rgb;
     // the surface is sRGB: the hardware applies the gamma curve
     return vec4(tonemap(scene + glow * STRENGTH), 1.0);
