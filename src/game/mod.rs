@@ -30,7 +30,7 @@ pub fn setup(ctx: &mut Context) -> anyhow::Result<()> {
     let controller = round::Controller::new(ctx, player)?;
     // Both run in late_update, in insertion order: collection resolves before attacks.
     ctx.add_behaviour(threat, controller);
-    ctx.add_behaviour(threat, slenderman::Slenderman::default());
+    ctx.add_behaviour(threat, slenderman::Slenderman::new());
     ctx.set_controller(threat);
     ctx.pause_simulation(true);
     *ctx.overlay() = round::Controller::menu_overlay();
