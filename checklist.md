@@ -74,28 +74,22 @@ https://www.youtube.com/watch?v=0BswJKtn_9o
 
 Para cada um dos requisitos abaixo (detalhados no [Enunciado do Trabalho final - Moodle](https://moodle.ufrgs.br/mod/assign/view.php?id=6302370)), escreva um parágrafo **curto** explicando como este requisito será atendido, apontando itens específicos do vídeo/imagens que você incluiu acima que atendem estes requisitos.
 
-### Malhas poligonais complexas: COMPLETE
+### Malhas poligonais complexas: DONE
 
 O mapa inclui modelos poligonais complexos, como carros, árvores, e o antagonista.
 
-### Transformações geométricas controladas pelo usuário: PROGRESS
+### Transformações geométricas controladas pelo usuário: DONE
 
 DONE:
 
 - abrir e fechar portas.
-
-TODO:
-
 - pegar as páginas.
 
-### Diferentes tipos de câmeras: PROGRESS
+### Diferentes tipos de câmeras: DONE
 
 DONE:
 
 - Durante a jogatina, o jogador possui uma câmera livre first-person.
-
-TODO:
-
 - Durante a tela inicial, teremos uma look-at camera orbitando pontos de interesse do mapa.
 
 ### Instâncias de objetos: DONE
@@ -126,9 +120,9 @@ movimentação do jogador etc.
 ### Funcionalidade extra obrigatória
 
 DONE:
-O jogador poderá abrir e fechar portas.
-DONE:
-objetos como janelas e poças mostrarão o reflexo do mapa/jogador/camera.
+
+- O jogador poderá abrir e fechar portas.
+- objetos como janelas e poças mostrarão o reflexo do mapa/jogador/camera.
 
 ## Limitações esperadas
 
