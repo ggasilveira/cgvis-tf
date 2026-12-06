@@ -7,6 +7,25 @@ use crate::engine::prelude::*;
 use crate::render::overlay::{Label, Overlay};
 use glam::Vec3Swizzles;
 
+const MENU_LEG_SECONDS: f32 = 5.5;
+// Camera positions above the forest canopy and their corresponding focus points.
+// House, truck, old tree, silo, rocks, brick cross, concrete tube and oil tanks.
+const MENU_ROUTE: [(Vec3, Vec3); 8] = [
+    (Vec3::new(22., 63., 61.), Vec3::new(32., 3., 2.)),
+    (Vec3::new(169., 66., 114.), Vec3::new(174., 2., 60.)),
+    (Vec3::new(52., 67., -122.), Vec3::new(110., 12., -144.)),
+    (Vec3::new(-147., 68., -119.), Vec3::new(-100., 9., -146.)),
+    (Vec3::new(-124., 65., 10.), Vec3::new(-156., 2., -34.)),
+    (Vec3::new(-135., 67., 191.), Vec3::new(-170., 4., 150.)),
+    (Vec3::new(10., 65., 158.), Vec3::new(52., 3., 116.)),
+    (Vec3::new(-51., 64., 59.), Vec3::new(-43., 3., 0.)),
+];
+
+fn menu_spline([a, b, c, d]: [Vec3; 4], t: f32) -> Vec3 {
+    // Catmull–Rom interpolation keeps both motion and framing smooth at each stop.
+    b + 0.5 * t * ((c - a) + t * ((2. * a - 5. * b + 4. * c - d) + t * (-a + 3. * b - 3. * c + d)))
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum State {
     #[default]
@@ -50,7 +69,7 @@ pub struct Controller {
     pages: [(GameObjectId, GameObjectId); 7],
     player: GameObjectId,
     doors: Vec<GameObjectId>,
-    house: Vec3,
+    menu_started_at: f32,
     menu_light: Option<LightId>,
 }
 
@@ -89,17 +108,12 @@ impl Controller {
                 .id();
             pages.push((id, landmark));
         }
-        let house = ctx
-            .object(ctx.find("house").unwrap())
-            .unwrap()
-            .transform
-            .position;
         Ok(Self {
             round: Round::default(),
             pages: pages.try_into().unwrap(),
             player,
             doors: ctx.find_all("door"),
-            house,
+            menu_started_at: ctx.time().elapsed,
             menu_light: Some(Self::add_menu_light(ctx)),
         })
     }
@@ -113,10 +127,16 @@ impl Controller {
     }
 
     fn menu_camera(&self, ctx: &mut Context) {
-        let angle = 2.05 + ctx.time().elapsed * 0.10;
+        let count = MENU_ROUTE.len();
+        let phase = ((ctx.time().elapsed - self.menu_started_at) / MENU_LEG_SECONDS)
+            .rem_euclid(count as f32);
+        let segment = phase as usize;
+        let points = [count - 1, 0, 1, 2].map(|offset| MENU_ROUTE[(segment + offset) % count]);
         let camera = ctx.camera_mut();
-        camera.target = self.house + Vec3::Y * 3.;
-        camera.eye = self.house + Vec3::new(46. * angle.cos(), 17., 46. * angle.sin());
+        camera.eye = menu_spline(points.map(|(eye, _)| eye), phase.fract());
+        let landmark = menu_spline(points.map(|(_, target)| target), phase.fract());
+        // Raise the aim toward the horizon while following the landmarks' bearing.
+        camera.target = landmark.with_y((landmark.y + camera.eye.y) * 0.5);
     }
 
     fn begin(&mut self, ctx: &mut Context) {
@@ -180,6 +200,7 @@ impl Controller {
 
     fn return_to_menu(&mut self, ctx: &mut Context) {
         self.round.state = State::Menu;
+        self.menu_started_at = ctx.time().elapsed;
         self.menu_light = Some(Self::add_menu_light(ctx));
         ctx.set_visibility(ctx.find("player_body").unwrap(), Visibility::Hidden);
         let light = ctx
