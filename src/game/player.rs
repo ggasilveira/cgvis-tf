@@ -2,11 +2,12 @@ use std::f32::consts::PI;
 
 use crate::engine::prelude::*;
 
-/// Height of the camera above the body's feet (man.glb is ~1.85 m tall).
-const EYE_HEIGHT: f32 = 1.8;
+/// Height of the eye joints in the rest pose of man.glb.
+pub(super) const EYE_HEIGHT: f32 = 3.6;
 
 /// The player's body. The camera is inside its head, so it's only drawn in
 /// mirror reflections (`Visibility::ReflectionsOnly`).
+#[derive(Default)]
 pub struct PlayerBody {
     walk_dir: Vec3,
     t: f32,
@@ -21,13 +22,13 @@ impl Behaviour for PlayerBody {
         let pitch = pb.pitch;
 
         let t = ctx.transform_mut();
-        t.position = pt.position - Vec3::Y * EYE_HEIGHT;
+        t.position = pt.position;
         t.rotation = Quat::from_rotation_y(yaw);
 
         let s = (self.t * 2.0 * PI).sin();
         let id = ctx.this();
 
-        ctx.set_bone_rotation(id, "CC_Base_Waist_033", Quat::from_rotation_x(pitch))
+        ctx.set_bone_rotation(id, "CC_Base_Head_038", Quat::from_rotation_x(pitch))
             .unwrap();
 
         ctx.set_bone_rotation(id, "CC_Base_L_Thigh_04", Quat::from_rotation_x(0.5 * s))
@@ -53,7 +54,7 @@ pub struct Player {
     flashlight: Option<LightId>,
 }
 impl Player {
-    const LIGHT_INTENSITY: f32 = 4.0;
+    pub(super) const LIGHT_INTENSITY: f32 = 4.0;
     pub fn new() -> Self {
         Self {
             pitch: 0.0,
@@ -63,6 +64,15 @@ impl Player {
             sensitivity: 0.005,
             flashlight: None,
         }
+    }
+    pub fn flashlight(&self) -> Option<LightId> {
+        self.flashlight
+    }
+
+    pub fn reset(&mut self) -> Option<LightId> {
+        self.pitch = 0.;
+        self.yaw = 0.;
+        self.flashlight
     }
     pub fn look_direction(&self) -> Vec3 {
         Mat3::from_rotation_y(self.yaw) * Mat3::from_rotation_x(self.pitch) * Vec3::Z
@@ -75,19 +85,16 @@ impl Behaviour for Player {
             position: t.position,
             direction: self.look_direction(),
             color: Vec3::ONE,
-            intensity: Self::LIGHT_INTENSITY,
+            intensity: 0.,
             inner_angle: 20f32.to_radians(),
             outer_angle: 30f32.to_radians(),
             range: None,
         })));
         ctx.spawn("player_body")
-            .with_behaviour(PlayerBody {
-                walk_dir: Vec3::ZERO,
-                t: 0.,
-            })
+            .with_behaviour(PlayerBody::default())
             .with_model("models/man.glb", Mobility::Dynamic)
             .unwrap()
-            .with_visibility(Visibility::ReflectionsOnly);
+            .with_visibility(Visibility::Hidden);
     }
     fn update(&mut self, ctx: &mut Context) {
         let input = ctx.input();
@@ -105,8 +112,7 @@ impl Behaviour for Player {
         let axis =
             |pos, neg| input.is_key_down(pos) as i8 as f32 - input.is_key_down(neg) as i8 as f32;
         let dir = forward * axis(KeyCode::KeyW, KeyCode::KeyS)
-            + right * axis(KeyCode::KeyD, KeyCode::KeyA)
-            + Vec3::Y * axis(KeyCode::Space, KeyCode::ControlLeft);
+            + right * axis(KeyCode::KeyD, KeyCode::KeyA);
 
         let dir = dir.normalize_or_zero();
 

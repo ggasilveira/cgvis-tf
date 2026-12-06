@@ -26,6 +26,8 @@ pub struct Bloom {
     mip_sources: Vec<wgpu::BindGroup>,
     composite_source: wgpu::BindGroup,
 
+    params: wgpu::Buffer,
+    labels: wgpu::TextureView,
     sampler: wgpu::Sampler,
     layout: wgpu::BindGroupLayout,
     composite_layout: wgpu::BindGroupLayout,
@@ -41,6 +43,7 @@ impl Bloom {
 
     pub fn new(
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         surface_format: wgpu::TextureFormat,
         width: u32,
         height: u32,
@@ -71,7 +74,22 @@ impl Bloom {
         });
         let composite_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("bloom composite layout"),
-            entries: &[texture_entry(0), sampler_entry, texture_entry(2)],
+            entries: &[
+                texture_entry(0),
+                sampler_entry,
+                texture_entry(2),
+                texture_entry(3),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
         });
 
         let pipeline = |label: &str,
@@ -118,9 +136,27 @@ impl Bloom {
             },
             alpha: wgpu::BlendComponent::REPLACE,
         };
-        let prefilter = pipeline("bloom prefilter", &layout, "fs_prefilter", Self::HDR_FORMAT, None);
-        let downsample = pipeline("bloom downsample", &layout, "fs_downsample", Self::HDR_FORMAT, None);
-        let upsample = pipeline("bloom upsample", &layout, "fs_upsample", Self::HDR_FORMAT, Some(additive));
+        let prefilter = pipeline(
+            "bloom prefilter",
+            &layout,
+            "fs_prefilter",
+            Self::HDR_FORMAT,
+            None,
+        );
+        let downsample = pipeline(
+            "bloom downsample",
+            &layout,
+            "fs_downsample",
+            Self::HDR_FORMAT,
+            None,
+        );
+        let upsample = pipeline(
+            "bloom upsample",
+            &layout,
+            "fs_upsample",
+            Self::HDR_FORMAT,
+            Some(additive),
+        );
         let composite = pipeline(
             "bloom composite",
             &composite_layout,
@@ -138,8 +174,47 @@ impl Bloom {
             ..Default::default()
         });
 
-        let (hdr, mips, hdr_source, mip_sources, composite_source) =
-            Self::targets(device, &layout, &composite_layout, &sampler, width, height);
+        use wgpu::util::DeviceExt;
+        let atlas = image::load_from_memory(include_bytes!("game_labels.png"))
+            .unwrap()
+            .to_rgba8();
+        let labels = device
+            .create_texture_with_data(
+                queue,
+                &wgpu::TextureDescriptor {
+                    label: Some("menu and page counter"),
+                    size: wgpu::Extent3d {
+                        width: atlas.width(),
+                        height: atlas.height(),
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                },
+                wgpu::util::TextureDataOrder::LayerMajor,
+                atlas.as_raw(),
+            )
+            .create_view(&Default::default());
+        let params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("composite parameters"),
+            size: 64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let (hdr, mips, hdr_source, mip_sources, composite_source) = Self::targets(
+            device,
+            &layout,
+            &composite_layout,
+            &sampler,
+            &labels,
+            &params,
+            width,
+            height,
+        );
         Self {
             hdr,
             mips,
@@ -147,6 +222,8 @@ impl Bloom {
             mip_sources,
             composite_source,
             sampler,
+            labels,
+            params,
             layout,
             composite_layout,
             prefilter,
@@ -169,9 +246,15 @@ impl Bloom {
             &self.layout,
             &self.composite_layout,
             &self.sampler,
+            &self.labels,
+            &self.params,
             width,
             height,
         );
+    }
+
+    pub fn update_overlay(&self, queue: &wgpu::Queue, data: [f32; 16]) {
+        queue.write_buffer(&self.params, 0, bytemuck::cast_slice(&data));
     }
 
     /// Where the scene renders to.
@@ -185,6 +268,8 @@ impl Bloom {
         layout: &wgpu::BindGroupLayout,
         composite_layout: &wgpu::BindGroupLayout,
         sampler: &wgpu::Sampler,
+        labels: &wgpu::TextureView,
+        params: &wgpu::Buffer,
         width: u32,
         height: u32,
     ) -> (
@@ -261,6 +346,14 @@ impl Bloom {
                     resource: wgpu::BindingResource::Sampler(sampler),
                 },
                 wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(labels),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: params.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::TextureView(&mips[0]),
                 },
@@ -300,7 +393,14 @@ impl Bloom {
         };
         let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
 
-        pass(encoder, "bloom prefilter", &self.mips[0], clear, &self.prefilter, &self.hdr_source);
+        pass(
+            encoder,
+            "bloom prefilter",
+            &self.mips[0],
+            clear,
+            &self.prefilter,
+            &self.hdr_source,
+        );
         for i in 1..self.mips.len() {
             pass(
                 encoder,
@@ -321,6 +421,13 @@ impl Bloom {
                 &self.mip_sources[i + 1],
             );
         }
-        pass(encoder, "bloom composite", output, clear, &self.composite, &self.composite_source);
+        pass(
+            encoder,
+            "bloom composite",
+            output,
+            clear,
+            &self.composite,
+            &self.composite_source,
+        );
     }
 }

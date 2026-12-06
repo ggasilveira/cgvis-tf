@@ -35,3 +35,5 @@ pub fn shader_source(source: &str) -> wgpu::ShaderSource<'static> {
         format!("{directives}\n{}\n{body}", include_str!("common.wgsl")).into(),
     )
 }
+
+pub mod overlay;
