@@ -3,16 +3,16 @@ use glam::Vec3;
 use super::pipeline::MaterialPipelines;
 use super::vertex::*;
 use crate::render::asset_manager::AssetManager;
-use crate::render::bloom::Bloom;
-use crate::render::mirror::Mirrors;
 use crate::render::bindgroup::{
     GlobalBindGroup, GlobalBindGroupLayout, InstanceBufferBindGroupLayout, MaterialBindGroupLayout,
 };
+use crate::render::bloom::Bloom;
 use crate::render::buffer::Buffer;
 use crate::render::camera::Camera;
 use crate::render::context::RenderContext;
 use crate::render::grass::{Grass, GrassGround};
 use crate::render::light::Light;
+use crate::render::mirror::Mirrors;
 use crate::render::model;
 use crate::render::pipeline::MaterialPipelineLayout;
 use crate::render::scene::Scene;
@@ -102,13 +102,18 @@ impl RenderManager {
 
         let bloom = Bloom::new(
             &context.device,
+            &context.queue,
             context.config.format,
             context.config.width,
             context.config.height,
         );
 
+        let is_surface_configured = context.config.width > 0 && context.config.height > 0;
+        if is_surface_configured {
+            context.surface.configure(&context.device, &context.config);
+        }
         Ok(Self {
-            is_surface_configured: false,
+            is_surface_configured,
             bloom,
             mirrors,
             global_bind_group_layout,
@@ -138,11 +143,10 @@ impl RenderManager {
     }
     pub fn update_camera(&mut self, context: &RenderContext, camera: &Camera) {
         self.camera = Some(camera.clone());
-        self.camera_buffer
-            .update(
-                &context.queue,
-                &CameraUniform::from_camera(camera, context.config.width, context.config.height),
-            );
+        self.camera_buffer.update(
+            &context.queue,
+            &CameraUniform::from_camera(camera, context.config.width, context.config.height),
+        );
     }
     /// Uploads the lights that matter most around `camera` (at most 16).
     pub fn update_lights(&mut self, context: &RenderContext, lights: &[Light], camera: Vec3) {
@@ -165,6 +169,7 @@ impl RenderManager {
         assets: &AssetManager,
         scene: &Scene,
         camera_pos: Vec3,
+        overlay: [f32; 16],
     ) -> anyhow::Result<()> {
         context.window.request_redraw();
 
@@ -191,6 +196,20 @@ impl RenderManager {
         let view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
+        self.render_scene(context, assets, scene, camera_pos, overlay, &view);
+        context.queue.present(output);
+        Ok(())
+    }
+
+    pub(crate) fn render_scene(
+        &mut self,
+        context: &RenderContext,
+        assets: &AssetManager,
+        scene: &Scene,
+        camera_pos: Vec3,
+        overlay: [f32; 16],
+        view: &wgpu::TextureView,
+    ) {
         self.scene_render.update(context, assets, scene, camera_pos);
         if let Some(camera) = &self.camera {
             self.mirrors.prepare(context, assets, scene, camera);
@@ -234,17 +253,17 @@ impl RenderManager {
         });
 
         render_pass.set_bind_group(GlobalBindGroup::GROUP, self.global_bg.bind_group(), &[]);
-        self.scene_render.draw_solid(&mut render_pass, assets, false);
+        self.scene_render
+            .draw_solid(&mut render_pass, assets, false);
         self.grass.draw(&mut render_pass);
         self.skybox.draw(&mut render_pass);
         self.mirrors
             .draw_with_transparent(&mut render_pass, assets, &self.scene_render);
 
         drop(render_pass);
-        self.bloom.render(&mut encoder, &view);
+        self.bloom.update_overlay(&context.queue, overlay);
+        self.bloom.render(&mut encoder, view);
 
         context.queue.submit(std::iter::once(encoder.finish()));
-        context.queue.present(output);
-        Ok(())
     }
 }

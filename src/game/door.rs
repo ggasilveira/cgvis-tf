@@ -6,9 +6,16 @@ pub struct Door {
     open: bool,
     angle: f32,
     closed_rotation: Quat,
-    was_pressed: bool,
 }
 impl Door {
+    pub fn toggle(&mut self) {
+        self.open = !self.open;
+    }
+    pub fn reset(&mut self) -> Quat {
+        self.open = false;
+        self.angle = 0.;
+        self.closed_rotation
+    }
     pub fn new(open_angle_deg: f32) -> Self {
         Self {
             open_angle: open_angle_deg.to_radians(),
@@ -16,7 +23,6 @@ impl Door {
             open: false,
             angle: 0.0,
             closed_rotation: Quat::IDENTITY,
-            was_pressed: false,
         }
     }
 }
@@ -26,19 +32,6 @@ impl Behaviour for Door {
         self.closed_rotation = ctx.transform().rotation;
     }
     fn update(&mut self, ctx: &mut Context) {
-        let pressed = ctx.input().is_key_down(KeyCode::KeyE);
-        if pressed && !self.was_pressed {
-            let hinge = ctx.transform().position;
-            let near = ctx
-                .find("player")
-                .and_then(|p| ctx.object(p))
-                .is_some_and(|p| p.transform.position.distance(hinge) < 6.0);
-            if near {
-                self.open = !self.open;
-            }
-        }
-        self.was_pressed = pressed;
-
         let target = if self.open { self.open_angle } else { 0.0 };
         let step = self.speed * ctx.time().delta;
         self.angle += (target - self.angle).clamp(-step, step);

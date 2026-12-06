@@ -117,6 +117,10 @@ impl GameObject {
 
 /// Everything the game owns: objects, the rendered scene and the camera.
 pub struct World {
+    pub(super) controller: Option<GameObjectId>,
+    pub(super) paused: bool,
+    pub(super) overlay: crate::render::overlay::Overlay,
+    terrain: Vec<[Vec3; 3]>,
     objects: SlotMap<GameObjectId, GameObject>,
     pending_destroy: Vec<GameObjectId>,
     pub(super) scene: Scene,
@@ -136,6 +140,10 @@ pub struct World {
 impl World {
     pub(super) fn new(camera: Camera, prefab_dir: impl Into<PathBuf>) -> Self {
         Self {
+            controller: None,
+            paused: false,
+            overlay: Default::default(),
+            terrain: Vec::new(),
             objects: SlotMap::with_key(),
             pending_destroy: Vec::new(),
             scene: Scene::new(),
@@ -219,7 +227,9 @@ impl World {
     /// Copies object transforms to their rendered instances.
     pub(super) fn sync_transforms(&mut self) {
         for object in self.objects.values() {
-            let Some(instance) = object.instance.and_then(|k| self.scene.instances.get_mut(k))
+            let Some(instance) = object
+                .instance
+                .and_then(|k| self.scene.instances.get_mut(k))
             else {
                 continue;
             };
@@ -257,6 +267,61 @@ impl<'a> Context<'a> {
     pub fn time(&self) -> Time {
         self.time
     }
+    pub fn set_controller(&mut self, id: GameObjectId) {
+        self.world.controller = Some(id);
+    }
+    pub fn pause_simulation(&mut self, paused: bool) {
+        self.world.paused = paused;
+    }
+    pub fn overlay(&mut self) -> &mut crate::render::overlay::Overlay {
+        &mut self.world.overlay
+    }
+    pub fn window_size(&self) -> Vec2 {
+        Vec2::new(self.gpu.config.width as f32, self.gpu.config.height as f32)
+    }
+    pub fn capture_cursor(&self, capture: bool) {
+        use winit::window::CursorGrabMode::*;
+        let w = &self.gpu.window;
+        let result = if capture {
+            w.set_cursor_grab(Locked)
+                .or_else(|_| w.set_cursor_grab(Confined))
+        } else {
+            w.set_cursor_grab(None)
+        };
+        if let Err(e) = result {
+            log::warn!("cursor grab: {e}");
+        }
+        w.set_cursor_visible(!capture);
+    }
+    pub fn clear_sight(&self, a: Vec3, b: Vec3, ignore: Option<GameObjectId>) -> bool {
+        use glam::Vec3Swizzles;
+        let mut clear = true;
+        self.for_each_hitbox(|id, h| {
+            if clear && Some(id) != ignore {
+                clear = !crate::phys::collision::blocks_sight(h, a.xz(), b.xz());
+            }
+        });
+        clear
+    }
+
+    pub fn ground_height(&self, p: Vec2) -> Option<f32> {
+        use glam::Vec3Swizzles;
+        self.world
+            .terrain
+            .iter()
+            .filter_map(|&[a, b, c]| {
+                let (ab, ac, q) = (b - a, c - a, p - a.xz());
+                let det = ab.xz().perp_dot(ac.xz());
+                if det.abs() < 1e-8 {
+                    return None;
+                }
+                let u = q.perp_dot(ac.xz()) / det;
+                let v = ab.xz().perp_dot(q) / det;
+                (u >= 0. && v >= 0. && u + v <= 1.).then_some(a.y + u * ab.y + v * ac.y)
+            })
+            .max_by(f32::total_cmp)
+    }
+
     pub fn camera(&self) -> &Camera {
         &self.world.camera
     }
@@ -333,6 +398,7 @@ impl<'a> Context<'a> {
                     .map(|t| [p(t[0]), p(t[1]), p(t[2])]),
             );
         }
+        self.world.terrain.clone_from(&triangles);
         self.world.grass_ground = Some(GrassGround { triangles, mask });
         Ok(())
     }

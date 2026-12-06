@@ -21,6 +21,48 @@ pub fn rects_overlap(a: &Rect, b: &Rect) -> bool {
     distance.x <= combined_half_extents.x && distance.y <= combined_half_extents.y
 }
 
+/// Intersection of a closed sight segment with a world-space collider.
+pub fn blocks_sight(hitbox: &Hitbox, a: Vec2, b: Vec2) -> bool {
+    let ray = b - a;
+    match hitbox {
+        Hitbox::Circle(c) => {
+            let t =
+                ((c.center - a).dot(ray) / ray.length_squared().max(f32::EPSILON)).clamp(0., 1.);
+            c.center.distance_squared(a + ray * t) <= c.radius * c.radius
+        }
+        Hitbox::Rect(r) => {
+            let mut enter = 0.0_f32;
+            let mut leave = 1.0_f32;
+            for axis in 0..2 {
+                let lo = r.center[axis] - r.half_extents[axis] - a[axis];
+                let hi = r.center[axis] + r.half_extents[axis] - a[axis];
+                if ray[axis].abs() < 1e-7 {
+                    if lo > 0. || hi < 0. {
+                        return false;
+                    }
+                } else {
+                    let (t, u) = (lo / ray[axis], hi / ray[axis]);
+                    enter = enter.max(t.min(u));
+                    leave = leave.min(t.max(u));
+                }
+            }
+            enter <= leave
+        }
+        Hitbox::Segment(w) => {
+            let wall = w.b - w.a;
+            let offset = w.a - a;
+            let det = ray.perp_dot(wall);
+            if det.abs() < 1e-7 {
+                return ray.perp_dot(offset).abs() < 1e-6
+                    && a.min(b).cmple(w.a.max(w.b)).all()
+                    && w.a.min(w.b).cmple(a.max(b)).all();
+            }
+            (0.0..=1.0).contains(&(offset.perp_dot(wall) / det))
+                && (0.0..=1.0).contains(&(offset.perp_dot(ray) / det))
+        }
+    }
+}
+
 /// Smallest translation that moves `circle` out of `hitbox`, or None if they
 /// don't overlap.
 pub fn circle_push(circle: &Circle, hitbox: &Hitbox) -> Option<Vec2> {
@@ -70,7 +112,9 @@ fn circle_segment_push(circle: &Circle, segment: &Segment) -> Option<Vec2> {
     if distance >= circle.radius {
         return None;
     }
-    let normal = offset.try_normalize().unwrap_or(ab.perp().normalize_or(Vec2::X));
+    let normal = offset
+        .try_normalize()
+        .unwrap_or(ab.perp().normalize_or(Vec2::X));
     Some(normal * (circle.radius - distance))
 }
 
@@ -87,9 +131,18 @@ mod tests {
 
     #[test]
     fn circle_pushed_out_of_circle() {
-        let push = circle_push(&circle(1.5, 0.0, 1.0), &Hitbox::Circle(circle(0.0, 0.0, 1.0)));
+        let push = circle_push(
+            &circle(1.5, 0.0, 1.0),
+            &Hitbox::Circle(circle(0.0, 0.0, 1.0)),
+        );
         assert!(push.unwrap().abs_diff_eq(Vec2::new(0.5, 0.0), 1e-5));
-        assert!(circle_push(&circle(3.0, 0.0, 1.0), &Hitbox::Circle(circle(0.0, 0.0, 1.0))).is_none());
+        assert!(
+            circle_push(
+                &circle(3.0, 0.0, 1.0),
+                &Hitbox::Circle(circle(0.0, 0.0, 1.0))
+            )
+            .is_none()
+        );
     }
 
     #[test]
