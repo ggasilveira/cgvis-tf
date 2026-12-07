@@ -12,8 +12,9 @@
 use super::bindgroup::GlobalBindGroupLayout;
 use super::camera::Camera;
 use super::context::RenderContext;
+use super::frustum::{Aabb, Frustum};
 use super::pipeline::MaterialPipelines;
-use glam::{IVec2, Vec2, Vec3, Vec4};
+use glam::{IVec2, Vec2, Vec3};
 
 /// Blade vertices: a strip of pairs up the blade, then the tip.
 const SEGMENTS: u32 = 4; // grass.wgsl SEGMENTS
@@ -494,10 +495,10 @@ impl Grass {
                     * painted
                     * BLADES_PER_CELL as f32)
                     .ceil() as u32;
-                let visible = frustum.intersects_box(
-                    Vec3::new(min.x, ground.min_y, min.y),
-                    Vec3::new(max.x, ground.max_y + BLADE_MAX_HEIGHT, max.y),
-                );
+                let visible = frustum.intersects(&Aabb {
+                    min: Vec3::new(min.x, ground.min_y, min.y),
+                    max: Vec3::new(max.x, ground.max_y + BLADE_MAX_HEIGHT, max.y),
+                });
                 if blades > 0 && visible && cells.len() < MAX_CELLS {
                     cells.push(min.to_array());
                     self.cell_blades.push(blades);
@@ -527,35 +528,6 @@ impl Grass {
             let first = cell as u32 * BLADES_PER_CELL;
             pass.draw(0..BLADE_VERTICES, first..first + blades);
         }
-    }
-}
-
-/// View frustum planes, pointing inwards (`dot(normal, p) + w >= 0` inside).
-struct Frustum {
-    planes: [Vec4; 6],
-}
-
-impl Frustum {
-    /// From a view-projection matrix with depth in [0, 1].
-    fn new(view_proj: glam::Mat4) -> Self {
-        let (r0, r1, r2, r3) = (
-            view_proj.row(0),
-            view_proj.row(1),
-            view_proj.row(2),
-            view_proj.row(3),
-        );
-        Self {
-            planes: [r3 + r0, r3 - r0, r3 + r1, r3 - r1, r2, r3 - r2],
-        }
-    }
-
-    fn intersects_box(&self, min: Vec3, max: Vec3) -> bool {
-        self.planes.iter().all(|plane| {
-            // the box corner furthest along the plane's normal
-            let normal = plane.truncate();
-            let corner = Vec3::select(normal.cmpge(Vec3::ZERO), max, min);
-            normal.dot(corner) + plane.w >= 0.0
-        })
     }
 }
 
