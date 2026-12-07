@@ -168,7 +168,7 @@ pub struct Overrides {
 
 impl InstanceDef {
     pub fn transform(&self) -> Mat4 {
-        Mat4::from_scale_rotation_translation(
+        crate::math::matrix::scale_rotation_translation(
             Vec3::from_array(self.scale),
             Quat::from_array(self.rotation).normalize(), // x, y, z, w
             Vec3::from_array(self.position),

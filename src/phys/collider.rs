@@ -41,7 +41,7 @@ impl Collider {
                 offset,
                 rotation,
             } => {
-                let local = world * Mat4::from_rotation_translation(*rotation, *offset);
+                let local = world * crate::math::matrix::rotation_translation(*rotation, *offset);
                 match *shape {
                     Shape::Box { half_extents } => {
                         // Rects are axis aligned: use the bounds of the rotated box.

@@ -21,7 +21,7 @@ impl Transform {
         }
     }
     pub fn mat4(&self) -> Mat4 {
-        Mat4::from_scale_rotation_translation(self.scale, self.rotation, self.position)
+        super::matrix::scale_rotation_translation(self.scale, self.rotation, self.position)
     }
     /// Local +Z rotated into world space.
     pub fn forward(&self) -> Vec3 {
@@ -44,7 +44,7 @@ impl Default for Transform {
 
 impl From<Mat4> for Transform {
     fn from(m: Mat4) -> Self {
-        let (scale, rotation, position) = m.to_scale_rotation_translation();
+        let (scale, rotation, position) = super::matrix::to_scale_rotation_translation(m);
         Self {
             position,
             rotation,

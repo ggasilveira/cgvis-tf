@@ -96,7 +96,7 @@ mod tests {
             min: Vec3::new(-1.0, 0.0, -2.0),
             max: Vec3::new(1.0, 3.0, 2.0),
         };
-        let m = Mat4::from_scale_rotation_translation(
+        let m = crate::math::matrix::scale_rotation_translation(
             Vec3::new(2.0, 1.0, 0.5),
             glam::Quat::from_rotation_y(0.7),
             Vec3::new(5.0, -1.0, 3.0),

@@ -33,7 +33,7 @@
 
 use super::input::Input;
 use super::level::{self, ColliderDef, ColliderSource, LevelDef, PrefabDef, ShapeDef};
-use crate::math::Transform;
+use crate::math::{Transform, matrix};
 use crate::phys::collider::{Collider, Shape};
 use crate::phys::collision::circle_push;
 use crate::phys::hitbox::{Circle, Hitbox};
@@ -440,9 +440,9 @@ impl<'a> Context<'a> {
             }
         };
         let (scale, rest_rotation, translation) =
-            model.nodes[node].local.to_scale_rotation_translation();
+            matrix::to_scale_rotation_translation(model.nodes[node].local);
         pose.local[node] =
-            Mat4::from_scale_rotation_translation(scale, rest_rotation * rotation, translation);
+            matrix::scale_rotation_translation(scale, rest_rotation * rotation, translation);
         pose.dirty = true;
         Ok(())
     }

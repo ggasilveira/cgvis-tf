@@ -377,7 +377,10 @@ impl Mirrors {
                 let normal = (Mat3::from_mat4(world).inverse().transpose() * *normal).normalize();
                 let center = world.transform_point3(*center);
                 // largest axis scale, so the radius stays conservative
-                let scale = world.to_scale_rotation_translation().0.abs().max_element();
+                let scale = crate::math::matrix::to_scale_rotation_translation(world)
+                    .0
+                    .abs()
+                    .max_element();
                 let radius = radius * scale;
 
                 let to_center = center - eye;
