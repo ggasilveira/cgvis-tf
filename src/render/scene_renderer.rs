@@ -17,9 +17,12 @@ use crate::render::context::RenderContext;
 use crate::render::instance_buffer::BufferKind;
 use crate::render::material::AlphaMode;
 
-use super::instance_buffer::InstanceBuffer;
+use super::instance_buffer::{InstanceBuffer, View};
 use super::pipeline::MaterialPipelines;
 use glam::Vec3;
+
+/// Index of the main camera among the views given to `SceneRenderer::cull`.
+pub const MAIN_VIEW: usize = 0;
 
 pub struct SceneRenderer {
     pipelines: MaterialPipelines,
@@ -78,30 +81,44 @@ impl SceneRenderer {
         //}
     }
 
-    /// Opaque, then alpha-tested geometry from both buffers.
+    /// Builds the draw lists of this frame's views. Call after `update`.
+    /// `views[MAIN_VIEW]` is the main camera; the others are reflections,
+    /// drawn mirrored.
+    pub fn cull(&mut self, ctx: &RenderContext, views: &[View]) {
+        self.static_instances
+            .cull(ctx, &self.instance_layout, views);
+        self.dynamic_instances
+            .cull(ctx, &self.instance_layout, views);
+    }
+
+    /// Opaque, then alpha-tested geometry from both buffers, as seen from
+    /// `view` (an index into the views given to `cull`).
     /// The frame bind group (group 0) must already be set on the pass.
-    /// `flip`: the view is mirrored (see `InstanceBuffer::draw_mode`).
-    pub fn draw_solid(&self, pass: &mut wgpu::RenderPass, assets: &AssetManager, flip: bool) {
+    pub fn draw_solid(&self, pass: &mut wgpu::RenderPass, assets: &AssetManager, view: usize) {
+        let flip = view != MAIN_VIEW;
         for mode in [AlphaMode::Opaque, AlphaMode::Mask] {
             self.static_instances
-                .draw_mode(pass, assets, &self.pipelines, mode, flip);
+                .draw_mode(pass, assets, &self.pipelines, mode, view, flip);
             self.dynamic_instances
-                .draw_mode(pass, assets, &self.pipelines, mode, flip);
+                .draw_mode(pass, assets, &self.pipelines, mode, view, flip);
         }
     }
 
     /// Blended geometry, back to front. Only the dynamic buffer has any.
-    pub fn draw_transparent(&self, pass: &mut wgpu::RenderPass, assets: &AssetManager, flip: bool) {
+    pub fn draw_transparent(&self, pass: &mut wgpu::RenderPass, assets: &AssetManager, view: usize) {
+        let flip = view != MAIN_VIEW;
         self.dynamic_instances
-            .draw_mode(pass, assets, &self.pipelines, AlphaMode::Blend, flip);
+            .draw_mode(pass, assets, &self.pipelines, AlphaMode::Blend, view, flip);
     }
 
-    /// Where each blended batch is, in draw order (back to front).
+    /// Where each blended batch visible in the main view is, in draw order
+    /// (back to front).
     pub fn transparent_positions(&self) -> impl Iterator<Item = Vec3> + '_ {
-        self.dynamic_instances.blend_positions()
+        self.dynamic_instances.blend_positions(MAIN_VIEW)
     }
 
-    /// Blended batches `range` (indices into `transparent_positions`).
+    /// Blended batches `range` of the main view (indices into
+    /// `transparent_positions`).
     pub fn draw_transparent_range(
         &self,
         pass: &mut wgpu::RenderPass,
@@ -109,7 +126,7 @@ impl SceneRenderer {
         range: std::ops::Range<usize>,
     ) {
         self.dynamic_instances
-            .draw_blend_range(pass, assets, &self.pipelines, range, false);
+            .draw_blend_range(pass, assets, &self.pipelines, MAIN_VIEW, range, false);
     }
 }
 

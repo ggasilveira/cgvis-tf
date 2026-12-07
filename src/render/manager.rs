@@ -10,6 +10,8 @@ use crate::render::bloom::Bloom;
 use crate::render::buffer::Buffer;
 use crate::render::camera::Camera;
 use crate::render::context::RenderContext;
+use crate::render::frustum::Frustum;
+use crate::render::scene::VIEW_MAIN;
 use crate::render::grass::{Grass, GrassGround};
 use crate::render::light::Light;
 use crate::render::mirror::Mirrors;
@@ -214,6 +216,19 @@ impl RenderManager {
         if let Some(camera) = &self.camera {
             self.mirrors.prepare(context, assets, scene, camera);
         }
+        // the main camera first (scene_renderer::MAIN_VIEW), then the
+        // reflections in slot order
+        let main = View {
+            frustum: match &self.camera {
+                Some(camera) => Frustum::new(camera.build_matrix()),
+                None => Frustum::everything(),
+            },
+            kind: VIEW_MAIN,
+        };
+        let views: Vec<View> = std::iter::once(main)
+            .chain(self.mirrors.cull_views())
+            .collect();
+        self.scene_render.cull(context, &views);
 
         let mut encoder = context
             .device
@@ -254,7 +269,7 @@ impl RenderManager {
 
         render_pass.set_bind_group(GlobalBindGroup::GROUP, self.global_bg.bind_group(), &[]);
         self.scene_render
-            .draw_solid(&mut render_pass, assets, false);
+            .draw_solid(&mut render_pass, assets, scene_renderer::MAIN_VIEW);
         self.grass.draw(&mut render_pass);
         self.skybox.draw(&mut render_pass);
         self.mirrors
