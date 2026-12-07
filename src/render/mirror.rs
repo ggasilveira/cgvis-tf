@@ -20,7 +20,7 @@
 //!   render_reflections()  one pass per reflection, before the main pass
 //!   draw_with_transparent()  in the main pass, with transparent geometry
 
-use glam::{Mat3, Mat4, Vec3};
+use glam::{Mat3, Mat4, Vec3, Vec4};
 
 use super::asset_id::MeshId;
 use super::asset_manager::AssetManager;
@@ -32,11 +32,12 @@ use super::bloom::Bloom;
 use super::buffer::Buffer;
 use super::camera::Camera;
 use super::context::RenderContext;
-use super::instance_buffer::InstanceData;
+use super::frustum::Frustum;
+use super::instance_buffer::{InstanceData, View};
 use super::model::NodeKind;
 use super::pipeline::MaterialPipelines;
 use super::scene::{Scene, VIEW_MAIN, VIEW_REFLECTION, Visibility};
-use super::scene_renderer::SceneRenderer;
+use super::scene_renderer::{MAIN_VIEW, SceneRenderer};
 use super::skybox::Skybox;
 use super::uniform::{CameraUniform, LightsUniform};
 use super::vertex::{ModelVertex, Vertex};
@@ -89,6 +90,8 @@ pub struct Mirrors {
     slots: Vec<Slot>,
     /// Slots used this frame (the first `used` of `slots`).
     used: usize,
+    /// Each used slot's view-projection and clip plane, for culling.
+    views: Vec<(Mat4, Vec4)>,
     /// For mirrors without a slot: a black 1x1 texture.
     no_reflection: wgpu::BindGroup,
     instances: wgpu::Buffer,
@@ -203,8 +206,18 @@ impl Mirrors {
             usage: wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
+        // mirrors aren't culled: instance i draws mirror i
+        let identity: Vec<u32> = (0..MAX_DRAWN as u32).collect();
+        let visible = wgpu::util::DeviceExt::create_buffer_init(
+            device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("mirror visible (identity)"),
+                contents: bytemuck::cast_slice(&identity),
+                usage: wgpu::BufferUsages::STORAGE,
+            },
+        );
         let instance_bind_group =
-            InstanceBufferBindGroup::new(device, instance_layout, &instances, &joints);
+            InstanceBufferBindGroup::new(device, instance_layout, &instances, &joints, &visible);
 
         let mut out = Self {
             pipeline,
@@ -212,6 +225,7 @@ impl Mirrors {
             sampler,
             slots: Vec::new(),
             used: 0,
+            views: Vec::new(),
             no_reflection,
             instances,
             instance_bind_group,
@@ -390,6 +404,7 @@ impl Mirrors {
         let view = camera.view();
         let (width, height) = (context.config.width, context.config.height);
         self.used = 0;
+        self.views.clear();
         self.drawn.clear();
         let mut data = Vec::with_capacity(candidates.len());
         for c in candidates {
@@ -411,6 +426,7 @@ impl Mirrors {
                     height,
                 );
                 self.slots[slot].camera.update(&context.queue, &uniform);
+                self.views.push((projection * view * reflect, clip));
                 slot
             });
             data.push(InstanceData::new(c.world, 0, Visibility::All.mask()));
@@ -435,6 +451,21 @@ impl Mirrors {
         }
     }
 
+    /// The views to cull for this frame's reflections, in slot order; they go
+    /// after the main view (see `reflection_view`).
+    pub fn cull_views(&self) -> impl Iterator<Item = View> + '_ {
+        self.views.iter().map(|&(view_proj, clip)| View {
+            // the clip plane also cuts away everything behind the mirror
+            frustum: Frustum::new(view_proj).with_plane(clip),
+            kind: VIEW_REFLECTION,
+        })
+    }
+
+    /// The view index (for `SceneRenderer::cull`) of reflection slot `slot`.
+    fn reflection_view(slot: usize) -> usize {
+        MAIN_VIEW + 1 + slot
+    }
+
     /// Renders this frame's reflections. Call before the main pass, after
     /// `SceneRenderer::update`.
     pub fn render_reflections(
@@ -444,7 +475,8 @@ impl Mirrors {
         skybox: &Skybox,
         assets: &AssetManager,
     ) {
-        for slot in &self.slots[..self.used] {
+        for (i, slot) in self.slots[..self.used].iter().enumerate() {
+            let view = Self::reflection_view(i);
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("reflection"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -469,9 +501,9 @@ impl Mirrors {
                 multiview_mask: None,
             });
             pass.set_bind_group(GlobalBindGroup::GROUP, slot.global.bind_group(), &[]);
-            scene.draw_solid(&mut pass, assets, true);
+            scene.draw_solid(&mut pass, assets, view);
             skybox.draw(&mut pass);
-            scene.draw_transparent(&mut pass, assets, true);
+            scene.draw_transparent(&mut pass, assets, view);
         }
     }
 

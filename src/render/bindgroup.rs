@@ -229,6 +229,17 @@ impl InstanceBufferBindGroupLayout {
                     },
                     count: None,
                 },
+                // indices into the instance buffer of what this view draws
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
             label: Some("instance_buffer_bind_group_layout"),
         }
@@ -252,6 +263,7 @@ impl InstanceBufferBindGroup {
         layout: &InstanceBufferBindGroupLayout,
         instance_buffer: &wgpu::Buffer,
         joint_buffer: &wgpu::Buffer,
+        visible_buffer: &wgpu::Buffer,
     ) -> Self {
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             layout: &layout.layout,
@@ -263,6 +275,10 @@ impl InstanceBufferBindGroup {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: joint_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: visible_buffer.as_entire_binding(),
                 },
             ],
             label: Some("instance buffer bind group"),

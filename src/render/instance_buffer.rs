@@ -20,6 +20,7 @@ bitflags::bitflags! {
     }
 }
 
+use super::frustum::{Aabb, Frustum};
 use glam::{Mat3, Mat4, Vec3};
 
 // ---------------------------------------------------------------------------
@@ -123,6 +124,33 @@ pub struct DrawItem {
     world: Mat4,
     joint_offset: u32,
     visibility: u32,
+    /// World-space box for culling; None: always drawn (skinned meshes, whose
+    /// joints can move the vertices anywhere).
+    bounds: Option<Aabb>,
+}
+
+/// A camera to cull for: a draw list is built for each.
+pub struct View {
+    pub frustum: Frustum,
+    /// `VIEW_MAIN` or `VIEW_REFLECTION`: instances not visible in it are skipped.
+    pub kind: u32,
+}
+
+/// The visible part of a batch in one view: `visible[first..first + count]`.
+#[derive(Clone, Copy, Debug)]
+struct VisibleBatch {
+    batch: usize,
+    first: u32,
+    count: u32,
+}
+
+/// One view's draw list.
+#[derive(Default)]
+struct ViewDraws {
+    batches: Vec<VisibleBatch>,
+    // mode m occupies mode_offsets[m]..mode_offsets[m + 1].
+    // the 4th entry is a sentinel containing the array length
+    mode_offsets: [usize; 4],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,9 +177,12 @@ pub struct InstanceBuffer {
     joints: Vec<[[f32; 4]; 4]>,
     draw_items: Vec<DrawItem>,
     batches: Vec<Batch>,
-    // mode m occupies mode_offsets[m]..mode_offsets[m + 1].
-    // the 4th entry is a sentinel containing the array length
-    mode_offsets: [usize; 4],
+    /// Indices of the visible entries, every view's one after the other. The
+    /// shader reads `instances[visible[instance_index]]`.
+    visible_buffer: wgpu::Buffer,
+    visible_capacity: u64, // in indices
+    visible: Vec<u32>,
+    views: Vec<ViewDraws>,
     dirty: bool,
 }
 
@@ -166,8 +197,10 @@ impl InstanceBuffer {
     ) -> Self {
         let capacity = capacity.max(64);
         let joint_capacity = 64;
+        let visible_capacity = capacity;
+        let visible_buffer = Self::create_visible(device, visible_capacity);
         let (buffer, joint_buffer, bind_group) =
-            Self::create(device, layout, capacity, joint_capacity);
+            Self::create(device, layout, capacity, joint_capacity, &visible_buffer);
         Self {
             buffer,
             bind_group,
@@ -177,10 +210,22 @@ impl InstanceBuffer {
             joints: Vec::new(),
             batches: Vec::new(),
             draw_items: Vec::new(),
-            mode_offsets: [0; 4],
+            visible_buffer,
+            visible_capacity,
+            visible: Vec::new(),
+            views: Vec::new(),
             dirty: true,
             kind,
         }
+    }
+
+    fn create_visible(device: &wgpu::Device, capacity: u64) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("visible instances"),
+            size: capacity * std::mem::size_of::<u32>() as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
     }
 
     fn create(
@@ -188,6 +233,7 @@ impl InstanceBuffer {
         layout: &InstanceBufferBindGroupLayout,
         capacity: u64,
         joint_capacity: u64,
+        visible_buffer: &wgpu::Buffer,
     ) -> (wgpu::Buffer, wgpu::Buffer, InstanceBufferBindGroup) {
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("instance buffer"),
@@ -201,7 +247,8 @@ impl InstanceBuffer {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let bind_group = InstanceBufferBindGroup::new(device, layout, &buffer, &joint_buffer);
+        let bind_group =
+            InstanceBufferBindGroup::new(device, layout, &buffer, &joint_buffer, visible_buffer);
         (buffer, joint_buffer, bind_group)
     }
 
@@ -237,7 +284,6 @@ impl InstanceBuffer {
         let mut data = Vec::with_capacity(self.draw_items.len());
 
         self.batches.clear();
-        let mut next_mode = 0;
 
         for (index, item) in self.draw_items.iter().enumerate() {
             data.push(InstanceData::new(
@@ -245,7 +291,6 @@ impl InstanceBuffer {
                 item.joint_offset,
                 item.visibility,
             ));
-            let mode = item.key.alpha_mode() as usize;
             // we're creating a new batch if anything needs to be changed in the pipeline
             // Blend keys hold a distance instead of the material and mesh, so
             // different meshes at the same distance can share a key: compare
@@ -255,10 +300,6 @@ impl InstanceBuffer {
                 None => true,
             };
             if new_batch {
-                while next_mode <= mode {
-                    self.mode_offsets[next_mode] = self.batches.len();
-                    next_mode += 1;
-                }
                 self.batches.push(Batch {
                     key: item.key,
                     material: item.material,
@@ -271,20 +312,19 @@ impl InstanceBuffer {
                 self.batches.last_mut().unwrap().count += 1;
             }
         }
-        // modes after the last item (and the sentinel) end at batches.len()
-        while next_mode <= 3 {
-            self.mode_offsets[next_mode] = self.batches.len();
-            next_mode += 1;
-        }
-
         // Grow (doubling) when needed. The bind group must be recreated with it.
         let needed = data.len() as u64;
         let joints_needed = self.joints.len() as u64;
         if needed > self.capacity || joints_needed > self.joint_capacity {
             self.capacity = self.capacity.max(needed.next_power_of_two());
             self.joint_capacity = self.joint_capacity.max(joints_needed.next_power_of_two());
-            let (buffer, joint_buffer, bind_group) =
-                Self::create(&context.device, layout, self.capacity, self.joint_capacity);
+            let (buffer, joint_buffer, bind_group) = Self::create(
+                &context.device,
+                layout,
+                self.capacity,
+                self.joint_capacity,
+                &self.visible_buffer,
+            );
             self.buffer = buffer;
             self.joint_buffer = joint_buffer;
             self.bind_group = bind_group;
@@ -383,47 +423,124 @@ impl InstanceBuffer {
                         world,
                         joint_offset,
                         visibility: instance.visibility.mask(),
+                        bounds: skin.is_none().then(|| mesh_data.bounds.transformed(world)),
                     });
                 }
             }
         }
     }
-    /// Draw everything in one buffer. Call once for the static buffer and once
-    /// for the dynamic one.
-    pub fn draw_mode<'a>(
+    /// Builds each view's draw list: the entries whose box is in its frustum
+    /// and that are visible in its kind of view. Call after `update` (and
+    /// every frame, since cameras move), before drawing; the views are then
+    /// drawn by their index in `views`.
+    pub fn cull(
+        &mut self,
+        context: &RenderContext,
+        layout: &InstanceBufferBindGroupLayout,
+        views: &[View],
+    ) {
+        self.visible.clear();
+        self.views.resize_with(views.len(), ViewDraws::default);
+        for (view, draws) in views.iter().zip(&mut self.views) {
+            draws.batches.clear();
+            let mut next_mode = 0;
+            for (index, batch) in self.batches.iter().enumerate() {
+                let first = self.visible.len() as u32;
+                for i in batch.first..batch.first + batch.count {
+                    let item = &self.draw_items[i as usize];
+                    let in_view = item.visibility & view.kind != 0
+                        && item.bounds.is_none_or(|b| view.frustum.intersects(&b));
+                    if in_view {
+                        self.visible.push(i);
+                    }
+                }
+                let count = self.visible.len() as u32 - first;
+                if count == 0 {
+                    continue;
+                }
+                let mode = batch.key.alpha_mode() as usize;
+                while next_mode <= mode {
+                    draws.mode_offsets[next_mode] = draws.batches.len();
+                    next_mode += 1;
+                }
+                draws.batches.push(VisibleBatch {
+                    batch: index,
+                    first,
+                    count,
+                });
+            }
+            // modes after the last batch (and the sentinel) end at its length
+            while next_mode <= 3 {
+                draws.mode_offsets[next_mode] = draws.batches.len();
+                next_mode += 1;
+            }
+        }
+
+        let needed = self.visible.len() as u64;
+        if needed > self.visible_capacity {
+            self.visible_capacity = needed.next_power_of_two();
+            self.visible_buffer = Self::create_visible(&context.device, self.visible_capacity);
+            self.bind_group = InstanceBufferBindGroup::new(
+                &context.device,
+                layout,
+                &self.buffer,
+                &self.joint_buffer,
+                &self.visible_buffer,
+            );
+        }
+        if !self.visible.is_empty() {
+            context.queue.write_buffer(
+                &self.visible_buffer,
+                0,
+                bytemuck::cast_slice(&self.visible),
+            );
+        }
+    }
+
+    /// Draws the entries of one alpha mode visible in `view` (an index into
+    /// the views given to `cull`).
+    pub fn draw_mode(
         &self,
-        pass: &mut wgpu::RenderPass<'a>,
+        pass: &mut wgpu::RenderPass,
         assets: &AssetManager,
         pipelines: &MaterialPipelines,
         mode: AlphaMode,
+        view: usize,
         // the view itself is mirrored (a mirror's reflection pass): every
         // mesh's winding is reversed
         flip: bool,
     ) {
-        self.draw_batches(pass, assets, pipelines, self.mode_batches(mode), flip);
+        self.draw_batches(pass, assets, pipelines, self.mode_batches(mode, view), flip);
     }
 
-    fn mode_batches(&self, mode: AlphaMode) -> &[Batch] {
+    fn mode_batches(&self, mode: AlphaMode, view: usize) -> &[VisibleBatch] {
+        let Some(draws) = self.views.get(view) else {
+            return &[];
+        };
         let m = mode as usize;
-        &self.batches[self.mode_offsets[m]..self.mode_offsets[m + 1]]
+        &draws.batches[draws.mode_offsets[m]..draws.mode_offsets[m + 1]]
     }
 
-    /// Positions of the blend batches, in draw order (back to front).
-    pub fn blend_positions(&self) -> impl Iterator<Item = Vec3> + '_ {
-        self.mode_batches(AlphaMode::Blend).iter().map(|b| b.position)
+    /// Positions of the blend batches visible in `view`, in draw order (back
+    /// to front).
+    pub fn blend_positions(&self, view: usize) -> impl Iterator<Item = Vec3> + '_ {
+        self.mode_batches(AlphaMode::Blend, view)
+            .iter()
+            .map(|b| self.batches[b.batch].position)
     }
 
-    /// Draws blend batches `range` (indices into `blend_positions`), so other
-    /// transparent things (mirrors) can be drawn in between.
+    /// Draws visible blend batches `range` (indices into `blend_positions`),
+    /// so other transparent things (mirrors) can be drawn in between.
     pub fn draw_blend_range(
         &self,
         pass: &mut wgpu::RenderPass,
         assets: &AssetManager,
         pipelines: &MaterialPipelines,
+        view: usize,
         range: std::ops::Range<usize>,
         flip: bool,
     ) {
-        let batches = &self.mode_batches(AlphaMode::Blend)[range];
+        let batches = &self.mode_batches(AlphaMode::Blend, view)[range];
         self.draw_batches(pass, assets, pipelines, batches, flip);
     }
 
@@ -432,7 +549,7 @@ impl InstanceBuffer {
         pass: &mut wgpu::RenderPass,
         assets: &AssetManager,
         pipelines: &MaterialPipelines,
-        batches: &[Batch],
+        batches: &[VisibleBatch],
         flip: bool,
     ) {
         use super::bindgroup;
@@ -445,7 +562,8 @@ impl InstanceBuffer {
         let mut current_pipeline: Option<(AlphaMode, bool, bool, bool)> = None;
         let mut current_material: Option<MaterialId> = None;
 
-        for batch in batches {
+        for visible in batches {
+            let batch = &self.batches[visible.batch];
             // pipeline: change only when batch mode, culling, skinning or
             // mirroring changes.
             let pipeline_key = (
@@ -482,7 +600,7 @@ impl InstanceBuffer {
             pass.draw_indexed(
                 0..mesh.num_elements,
                 0,
-                batch.first..batch.first + batch.count,
+                visible.first..visible.first + visible.count,
             );
         }
     }

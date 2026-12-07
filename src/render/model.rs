@@ -1,3 +1,4 @@
+use super::frustum::Aabb;
 use super::asset_id::{MaterialId, MeshId};
 use super::buffer::Buffer;
 use super::vertex::*;
@@ -15,6 +16,9 @@ pub struct Mesh {
     /// CPU copy of the geometry, for baking (e.g. the grass heightmap).
     pub positions: Vec<Vec3>,
     pub indices: Vec<u32>,
+    /// Box around the vertices, in the mesh's own space (bind pose, for
+    /// skinned meshes), for culling.
+    pub bounds: Aabb,
 }
 
 pub struct Model {

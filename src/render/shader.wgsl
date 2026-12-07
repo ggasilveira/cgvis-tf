@@ -58,6 +58,10 @@ var<storage, read> instances: array<InstanceData>;
 // Joint matrices: from a vertex's rest position to its posed one, in model space.
 @group(1) @binding(1)
 var<storage, read> joints: array<mat4x4<f32>>;
+// This view's visible instances: draws index into it, it indexes `instances`
+// (frustum culling picks a subset without moving the instance data).
+@group(1) @binding(2)
+var<storage, read> visible: array<u32>;
 
 // `skin` moves the vertex in model space before the instance transform.
 fn transform_vertex(v: VertexInput, inst: InstanceData, skin: mat4x4<f32>) -> VertexOutput {
@@ -96,12 +100,12 @@ const IDENTITY: mat4x4<f32> = mat4x4<f32>(
 
 @vertex
 fn vs_main(v: VertexInput, @builtin(instance_index) i: u32) -> VertexOutput {
-    return transform_vertex(v, instances[i], IDENTITY);
+    return transform_vertex(v, instances[visible[i]], IDENTITY);
 }
 
 @vertex
 fn vs_skinned(v: VertexInput, s: SkinInput, @builtin(instance_index) i: u32) -> VertexOutput {
-    let inst = instances[i];
+    let inst = instances[visible[i]];
     let o = inst.joint_offset;
     // weights add up to 1, so the blend is still an affine transform
     let skin =

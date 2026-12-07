@@ -54,7 +54,7 @@ pub struct Player {
     flashlight: Option<LightId>,
 }
 impl Player {
-    pub(super) const LIGHT_INTENSITY: f32 = 4.0;
+    pub(super) const LIGHT_INTENSITY: f32 = 5.0;
     pub fn new() -> Self {
         Self {
             pitch: 0.0,

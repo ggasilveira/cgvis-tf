@@ -1,3 +1,4 @@
+use super::frustum::Aabb;
 use super::asset_id::*;
 use super::bindgroup::MaterialBindGroupLayout;
 use super::buffer::Buffer;
@@ -195,6 +196,7 @@ impl AssetManager {
             material: mat,
             num_elements: indices.len() as u32,
             skin_buffer: skin,
+            bounds: Aabb::from_points(vertices.iter().map(|v| Vec3::from_array(v.position))),
             positions: vertices.iter().map(|v| Vec3::from_array(v.position)).collect(),
             indices: indices.iter().map(|i| i.0).collect(),
         })

@@ -5,6 +5,7 @@ pub mod bloom;
 pub mod buffer;
 pub mod camera;
 pub mod context;
+pub mod frustum;
 pub mod grass;
 pub mod instance_buffer;
 pub mod light;
