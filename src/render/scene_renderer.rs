@@ -1,14 +1,12 @@
 //! SceneRenderer: owns the static and dynamic instance buffers and the material
 //! pipelines, decides which items go to which buffer, and draws a frame in phases.
 //!
-//! Frame order:   draw_solid  ->  (skybox)  ->  draw_transparent
+//! Frame order:   update  ->  cull  ->  draw_solid  ->  (grass, skybox)
+//!                ->  draw_transparent (or, in the main view, interleaved with
+//!                the mirrors: `Mirrors::draw_with_transparent`)
 //! Bind groups:   0 = frame (camera, lights; set by the caller)
-//!                1 = instance buffer (set by draw_range)
-//!                2 = material (set by draw_range)
-//!
-//! Assumes the types from earlier: Scene, Instance, Mobility, Model, NodeKind,
-//! Assets, Material, Mesh, InstanceBuffer, BufferKind, DrawItem, SortHint,
-//! AlphaMode, MaterialPipelines.
+//!                1 = instance buffer (set by `InstanceBuffer::draw_mode`)
+//!                2 = material (set by `InstanceBuffer::draw_mode`)
 
 use super::scene::Scene;
 use crate::render::asset_manager::AssetManager;
@@ -129,27 +127,3 @@ impl SceneRenderer {
             .draw_blend_range(pass, assets, &self.pipelines, MAIN_VIEW, range, false);
     }
 }
-
-// // ---------------------------------------------------------------------------
-// // Scene side: a version counter instead of a dirty flag, so the renderer only
-// // needs `&Scene` and several renderers (e.g. a shadow pass) can each track it.
-// //
-// // impl Scene {
-// //     pub fn dynamic_version(&self) -> u64 { self.dynamic_version }
-// //
-// //     pub fn set_transform(&mut self, key: InstanceKey, transform: Mat4) {
-// //         if let Some(inst) = self.instances.get_mut(key) {
-// //             inst.transform = transform;
-// //             self.dynamic_version += 1;
-// //         }
-// //     }
-// // }
-// //
-// // Usage per frame:
-// //
-// // renderer.update(&ctx, &scene, &assets, camera.position);
-// // pass.set_bind_group(0, &frame_bind_group, &[]);
-// // renderer.draw_solid(&mut pass, &assets);
-// // skybox.draw(&mut pass);
-// // renderer.draw_transparent(&mut pass, &assets);
-// // ---------------------------------------------------------------------------

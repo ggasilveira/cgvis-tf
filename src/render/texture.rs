@@ -1,3 +1,11 @@
+//! GPU textures loaded from images.
+//!
+//! The `Texture` struct and the `from_bytes`/`from_image` loaders started from
+//! learn-wgpu, "Textures and bind groups":
+//! https://sotrh.github.io/learn-wgpu/beginner/tutorial5-textures/
+//! and `create_depth_texture` from "The Depth Buffer":
+//! https://sotrh.github.io/learn-wgpu/beginner/tutorial8-depth/
+
 use crate::render::context::RenderContext;
 use anyhow::*;
 use image::GenericImageView;
@@ -47,6 +55,7 @@ impl Texture {
         Self::from_image(ctx, &img.into(), args, None)
     }
 
+    /// Screen-sized depth buffer (learn-wgpu, tutorial 8).
     pub fn create_depth_texture(ctx: &RenderContext, label: &str) -> Self {
         let size = wgpu::Extent3d {
             width: ctx.config.width.max(1),

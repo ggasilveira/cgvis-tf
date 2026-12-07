@@ -161,11 +161,9 @@ pub enum BufferKind {
 
 /// Global instance buffer: one GPU storage buffer holding the transform of every
 /// drawn (instance, mesh) pair, sorted so each mesh's entries are contiguous.
-/// `batches` is the "map": mesh -> range of entries to draw.
-///
-/// Assumes glam for math, and handles that are Copy + Ord newtypes over an index:
-///     #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-///     pub struct MeshHandle(pub u32);
+/// `batches` is the "map": mesh -> range of entries to draw. Each frame,
+/// `cull` picks the visible entries per view; the shader reads them through
+/// the `visible` index list (`instances[visible[instance_index]]`).
 pub struct InstanceBuffer {
     kind: BufferKind,
     buffer: wgpu::Buffer,
@@ -605,32 +603,6 @@ impl InstanceBuffer {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Matching WGSL:
-//
-// struct InstanceData {
-//     model: mat4x4<f32>,
-//     normal: mat3x3<f32>,
-// };
-// @group(2) @binding(0) var<storage, read> instances: array<InstanceData>;
-//
-// @vertex
-// fn vs_main(v: VertexInput, @builtin(instance_index) i: u32) -> VertexOutput {
-//     let inst = instances[i];            // i already includes batch.first
-//     let world_pos = inst.model * vec4<f32>(v.position, 1.0);
-//     let normal = normalize(inst.normal * v.normal);
-//     ...
-// }
-//
-// Bind group layout entry for group 2:
-//     visibility: wgpu::ShaderStages::VERTEX,
-//     ty: wgpu::BindingType::Buffer {
-//         ty: wgpu::BufferBindingType::Storage { read_only: true },
-//         has_dynamic_offset: false,
-//         min_binding_size: None,
-//     },
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

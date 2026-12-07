@@ -203,7 +203,6 @@ pub struct InstanceBufferBindGroupLayout {
 }
 impl InstanceBufferBindGroupLayout {
     pub const GROUP: u32 = 1;
-    // Camera bind group layout. Will be in group 0
     pub fn descriptor() -> wgpu::BindGroupLayoutDescriptor<'static> {
         wgpu::BindGroupLayoutDescriptor {
             entries: &[

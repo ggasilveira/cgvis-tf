@@ -3,6 +3,9 @@ use std::sync::Mutex;
 use winit::window::Window;
 
 /// This struct contains the wgpu::Device, wgpu::SurfaceConfiguration etc.
+///
+/// The instance/adapter/device/surface setup in `new` follows learn-wgpu,
+/// "The Surface": https://sotrh.github.io/learn-wgpu/beginner/tutorial2-surface/
 pub struct RenderContext {
     /// The surface we're rendering to
     pub surface: wgpu::Surface<'static>,

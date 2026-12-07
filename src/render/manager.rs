@@ -25,6 +25,8 @@ use crate::render::uniform::{CameraUniform, LightsUniform};
 use crate::render::{instance_buffer::*, scene_renderer};
 
 pub struct RenderManager {
+    /// The surface is configured only once the window has a nonzero size
+    /// (learn-wgpu, "The Surface": skip rendering until then).
     is_surface_configured: bool,
     pub scene_render: SceneRenderer,
     skybox: Skybox,

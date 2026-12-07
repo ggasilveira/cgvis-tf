@@ -1,3 +1,8 @@
+//! Vertex formats. The `Vertex` trait with `desc()` and the `ModelVertex`
+//! layout follow learn-wgpu, "Buffers and Indices" and "Model Loading":
+//! https://sotrh.github.io/learn-wgpu/beginner/tutorial4-buffer/
+//! https://sotrh.github.io/learn-wgpu/beginner/tutorial9-models/
+
 pub trait Vertex {
     fn desc() -> wgpu::VertexBufferLayout<'static>;
 }

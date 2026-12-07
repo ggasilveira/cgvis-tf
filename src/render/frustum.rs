@@ -115,8 +115,8 @@ mod tests {
 
     #[test]
     fn culls_boxes_outside_the_view() {
-        let view = glam::camera::rh::view::look_at_mat4(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y);
-        let proj = glam::camera::rh::proj::directx::perspective(1.0, 1.0, 0.1, 100.0);
+        let view = crate::render::camera::look_at(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y);
+        let proj = crate::render::camera::perspective(1.0, 1.0, 0.1, 100.0);
         let frustum = Frustum::new(proj * view);
         let unit_at = |p: Vec3| Aabb {
             min: p - 0.5,

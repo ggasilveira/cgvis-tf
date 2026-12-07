@@ -5,6 +5,9 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::Window;
 
+/// The winit application: creates the window and forwards its events to the
+/// engine. The `ApplicationHandler` setup follows learn-wgpu, "The Surface":
+/// https://sotrh.github.io/learn-wgpu/beginner/tutorial2-surface/
 pub struct App {
     engine: Option<Engine>,
     setup: Setup,
@@ -29,7 +32,7 @@ impl App {
 
 impl ApplicationHandler<()> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        // TODO: maybe remove this
+        // `resumed` can come again (e.g. after a suspend): keep the engine.
         if self.engine.is_some() {
             return;
         }
@@ -37,13 +40,9 @@ impl ApplicationHandler<()> for App {
 
         let window = event_loop.create_window(window_attributes).unwrap();
 
-        // If we are not on web we can use pollster to
-        // await the window creation
         self.engine = Some(Engine::new(window, self.setup).unwrap());
     }
 
-    // #[allow(unused_mut)]
-    // fn user_event(&mut self, _event_loop: &ActiveEventLoop, _: ()) {}
     fn window_event(
         &mut self,
         event_loop: &ActiveEventLoop,

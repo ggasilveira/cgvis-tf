@@ -151,6 +151,9 @@ struct Shaded {
 }
 
 // Blinn-Phong driven by the glTF metallic/roughness parameters. No fog.
+// The Blinn-Phong half-vector specular and the vertex/texture naming
+// (clip_position, tex_coords, t_diffuse) started from learn-wgpu, "Working
+// with Lights": https://sotrh.github.io/learn-wgpu/intermediate/tutorial10-lighting/
 fn shade(in: FragmentInput, front_facing: bool) -> Shaded {
     let albedo = textureSample(t_diffuse, s_diffuse, in.tex_coords) * mat_settings.base_color;
     let n = surface_normal(in, front_facing);

@@ -542,6 +542,9 @@ fn collider_walls(
     Ok(walls)
 }
 
+/// Per-vertex tangent and bitangent for normal mapping. The per-triangle
+/// tangent formula is adapted from learn-wgpu, "Normal Mapping":
+/// https://sotrh.github.io/learn-wgpu/intermediate/tutorial11-normals/
 fn build_normal_space(vertices: &mut [ModelVertex], indices: &[ModelIndex]) {
     for c in indices.chunks(3) {
         let c0 = c[0].0 as usize;
@@ -565,8 +568,8 @@ fn build_normal_space(vertices: &mut [ModelVertex], indices: &[ModelIndex]) {
         let delta_uv1 = uv1 - uv0;
         let delta_uv2 = uv2 - uv0;
 
-        // tangent and bitangent calculation black magic. see learnwgpu:
-        // https://sotrh.github.io/learn-wgpu/intermediate/tutorial11-normals
+        // tangent and bitangent from the triangle's edges and UV deltas
+        // (learn-wgpu, tutorial 11)
         let r = 1.0 / (delta_uv1.x * delta_uv2.y - delta_uv1.y * delta_uv2.x);
         // UVs collapsed to a line/point: no tangent direction, and r is
         // infinite, which would turn the shared vertices' tangents into NaN
