@@ -1,0 +1,50 @@
+# Builds the Windows release zip.
+#
+# - Run it by hand from the Actions tab (workflow_dispatch): the zip is a
+#   downloadable artifact on that run.
+# - Push a tag starting with "v" (git tag v1.0 && git push --tags): the zip is
+#   also attached to a GitHub Release for that tag.
+#
+# The game opens assets/, levels/ and prefabs/ relative to the current folder,
+# so the zip keeps them next to slender.exe. Only the .glb models are shipped:
+# the .blend files and the source textures stay out.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # to create the release
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist/slender/assets/models | Out-Null
+          Copy-Item target/release/slender.exe dist/slender/
+          Copy-Item assets/models/*.glb dist/slender/assets/models/
+          Copy-Item -Recurse assets/textures dist/slender/assets/
+          Copy-Item -Recurse levels dist/slender/
+          New-Item -ItemType Directory dist/slender/prefabs | Out-Null
+          Copy-Item prefabs/*.toml dist/slender/prefabs/
+          Compress-Archive dist/slender slender-windows.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: slender-windows
+          path: slender-windows.zip
+
+      - if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: slender-windows.zip
