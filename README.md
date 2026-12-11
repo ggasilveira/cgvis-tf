@@ -99,3 +99,13 @@ tente compilar ele do código-fonte.
 ## Vídeo de demonstração
 
 Um vídeo demonstrando o jogo pode ser acessado por esse link: https://youtu.be/_uRmQxwQyc4
+
+## Assets
+
+Modelos foram retirados do website SketchFab, todos com licença "Creative Commons":
+
+Jogador: https://sketchfab.com/3d-models/man-player-4c7133dbb06e4136891d59231372d818
+Slenderman: https://sketchfab.com/3d-models/slenderman-003e7050d16048e898da8f3d9954ee99
+Lanterna: https://sketchfab.com/3d-models/old-flashlight-30dfe87c1c384781ad5630aba46a8cfc
+Luz de teto: https://sketchfab.com/3d-models/ceiling-light-with-led-light-bulb-c5b56256f06f47739151bc38ea9fe038
+Porta: https://sketchfab.com/3d-models/door-2738468b94d74c5f827e7e5df7be8359
