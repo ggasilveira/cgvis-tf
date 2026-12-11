@@ -85,3 +85,17 @@ O gerenciador de toolchains oficial é rustup: https://rustup.rs/.
    são mais rápidas
 
 Todos arquivos necessários para a execução do jogo estão presentes no repositório.
+
+Alternativamente, o repositório contém um Release com o binário já compilado para
+Windows em https://github.com/ggasilveira/cgvis-tf/releases/tag/v1.0. Os passos são:
+
+1. Baixar o release do github e extrair a pasta .zip
+2. Abrir a pasta e rodar o .exe (importante que ele seja aberto dentro da raíz da pasta)
+
+O binário foi testado dentro do Wine de uma instalação Linux; o grupo não conseguiu
+acesso a uma máquina Windows para testar. Se o binário precompilado não funcionar,
+tente compilar ele do código-fonte.
+
+## Vídeo de demonstração
+
+Um vídeo demonstrando o jogo pode ser acessado por esse link: https://youtu.be/_uRmQxwQyc4
