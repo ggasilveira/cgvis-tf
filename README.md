@@ -109,3 +109,6 @@ Slenderman: https://sketchfab.com/3d-models/slenderman-003e7050d16048e898da8f3d9
 Lanterna: https://sketchfab.com/3d-models/old-flashlight-30dfe87c1c384781ad5630aba46a8cfc
 Luz de teto: https://sketchfab.com/3d-models/ceiling-light-with-led-light-bulb-c5b56256f06f47739151bc38ea9fe038
 Porta: https://sketchfab.com/3d-models/door-2738468b94d74c5f827e7e5df7be8359
+
+Outros modelos do mapa foram recriados/inspirados nessa recriação do mapa do jogo original:
+https://steamcommunity.com/sharedfiles/filedetails/?id=1924238206
